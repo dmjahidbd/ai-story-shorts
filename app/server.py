@@ -46,6 +46,8 @@ CHANNELS_FILE = ROOT / "channels.json"
 SCHEDULE_FILE = ROOT / "schedule.json"
 STATIC = ROOT / "static"
 CLIENT_SECRET = ROOT / "client_secret.json"
+# optional Google "Web application" OAuth client: lets the VPS sign in fully automatically
+CLIENT_SECRET_WEB = ROOT / "client_secret_web.json"
 
 INTERVAL_OPTIONS = [15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080]
 PROVIDERS = {
@@ -409,15 +411,22 @@ def start_oauth(cid, request):
     from google_auth_oauthlib.flow import Flow
     host = (request.headers.get("host") or "").split(":")[0]
     local = host in ("localhost", "127.0.0.1")
-    redirect = f"http://{host}:{request.url.port or 80}/oauth2callback" if local else PASTE_REDIRECT
-    flow = Flow.from_client_secrets_file(str(CLIENT_SECRET), scopes=YT_SCOPES, redirect_uri=redirect,
+    secret, auto = CLIENT_SECRET, local
+    if local:
+        redirect = f"http://{host}:{request.url.port or 80}/oauth2callback"
+    elif CLIENT_SECRET_WEB.exists():   # web client: Google returns straight to this site
+        secret, auto, redirect = CLIENT_SECRET_WEB, True, f"https://{host}/oauth2callback"
+    else:
+        redirect = PASTE_REDIRECT
+    flow = Flow.from_client_secrets_file(str(secret), scopes=YT_SCOPES, redirect_uri=redirect,
                                          autogenerate_code_verifier=True)
     url, state = flow.authorization_url(access_type="offline", prompt="consent")
     now = time.time()
     for k in [k for k, v in _oauth.items() if now - v[2] > 1800]:
         _oauth.pop(k, None)
     _oauth[state] = (cid, flow, now)
-    return {"ok": True, "auth_url": url, "mode": "auto" if local else "paste"}
+    return {"ok": True, "auth_url": url, "mode": "auto" if auto else "paste",
+            "callback": f"https://{host}/oauth2callback"}
 
 
 def finish_oauth(text, cid=None):
@@ -537,6 +546,14 @@ def login_page(err=""):
 
 # ---------------------------------------------------------------- api
 app = FastAPI()
+
+
+@app.middleware("http")
+async def no_stale_ui(request: Request, call_next):
+    resp = await call_next(request)
+    if not request.url.path.startswith("/api/video"):
+        resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 @app.middleware("http")
@@ -988,6 +1005,12 @@ def youtube_secret(s: SecretIn):
         return {"ok": False, "error": "that file isn't valid JSON"}
     if "installed" not in data and "web" not in data:
         return {"ok": False, "error": "that doesn't look like a Google OAuth client_secret.json"}
+    if "web" in data:   # Web application client → automatic sign-in on the VPS
+        CLIENT_SECRET_WEB.write_text(s.content)
+        os.chmod(CLIENT_SECRET_WEB, 0o600)
+        S.log("Web OAuth client saved — YouTube sign-in now returns to this site automatically")
+        if CLIENT_SECRET.exists():
+            return {"ok": True}
     CLIENT_SECRET.write_text(s.content)
     S.log("client_secret.json uploaded (one file is shared by all channels)")
     return {"ok": True}

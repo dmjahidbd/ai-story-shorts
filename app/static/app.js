@@ -125,6 +125,8 @@ function startSignIn(cid, res, msgEl) {
   }
   msgEl.innerHTML = `
     <div class="oauth-box">
+      <p class="hint">Tip: make this automatic by uploading a Google <em>Web application</em> OAuth client
+      (redirect URI <span class="mono">${esc(res.callback)}</span>) in Setup → YouTube.</p>
       <p><strong>1.</strong> A Google tab opened (if not, <a href="${esc(res.auth_url)}" target="_blank" rel="noopener">click here</a>).
       Choose the account that owns the channel and press <em>Allow</em>.</p>
       <p><strong>2.</strong> You'll land on a page that says <em>"This site can't be reached / localhost refused to connect"</em> — that's expected.
