@@ -14,4 +14,4 @@ ssh "$VPS" 'set -e
   /opt/ai-story-shorts/venv/bin/pip install -q -r requirements.txt
   systemctl restart ai-story-shorts
   sleep 3; systemctl is-active ai-story-shorts
-  echo "VPS now at: $(git log -1 --format="%h %s")"'
+  echo "VPS now at: $(sudo -u studio git log -1 --format="%h %s")"'
