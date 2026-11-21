@@ -1,7 +1,7 @@
 # --- secrets & per-machine state (never commit) ---
 app/keys.json
 app/token*.json
-app/client_secret.json
+app/client_secret*.json
 app/config.json
 app/channels.json
 app/schedule.json
