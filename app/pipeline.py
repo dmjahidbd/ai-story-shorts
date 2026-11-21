@@ -483,6 +483,13 @@ def pollinations_image(prompt, out_path, cfg):
         code = r.stdout.strip()[-3:]
         size = out_path.stat().st_size if out_path.exists() else 0
         if code == "200" and size > 10000 and _normalize_image(out_path):
+            if not keys:   # keyless images carry a small "pollinations.ai" mark bottom-right: crop it off
+                tmp = out_path.with_suffix(".crop.png")
+                r2 = subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(out_path),
+                                     "-vf", "crop=iw:trunc(ih*0.93/2)*2:0:0", str(tmp)],
+                                    capture_output=True, text=True)
+                if r2.returncode == 0 and tmp.exists():
+                    tmp.replace(out_path)
             return
         body = out_path.read_text(errors="replace")[:400] if out_path.exists() else r.stderr[:200]
         out_path.unlink(missing_ok=True)
