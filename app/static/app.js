@@ -113,47 +113,95 @@ $("wConnectYt").onclick = async () => {
   startSignIn(res.id, res, $("wYtMsg"));
 };
 
-// YouTube sign-in in a new tab. On the VPS Google ends on a "localhost" page that
-// doesn't load — the user pastes that address here to finish.
-function startSignIn(cid, res, msgEl) {
-  if (!res.ok) { msgEl.textContent = `✗ ${res.error}`; return; }
-  window.open(res.auth_url, "_blank", "noopener");
-  if (res.mode === "auto") {
-    msgEl.textContent = "Sign-in opened in a new tab — choose the Google account that owns this channel.";
-    watchConnect(cid, msgEl);
+// YouTube sign-in in a popup window. With a Web OAuth client (or on localhost) Google
+// returns to /oauth2callback, which tells this page and closes the popup by itself.
+// Otherwise Google ends on a "localhost" page: the dialog asks to paste that address.
+function openPopup(url) {
+  const w = 520, h = 680;
+  const left = window.screenX + Math.max(0, (window.outerWidth - w) / 2);
+  const top = window.screenY + Math.max(0, (window.outerHeight - h) / 2);
+  return window.open(url, "ytSignIn", `popup=yes,width=${w},height=${h},left=${left},top=${top}`);
+}
+
+function closeOAuthDialog() { document.getElementById("oauthModal")?.remove(); }
+
+function oauthDialog(cid, res, msgEl) {
+  closeOAuthDialog();
+  const auto = res.mode === "auto";
+  const m = document.createElement("div");
+  m.id = "oauthModal";
+  m.className = "modal-backdrop";
+  m.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Sign in to YouTube">
+      <div class="modal-head"><h3>Sign in to YouTube</h3><button class="btn btn-small modal-x" title="Close">✕</button></div>
+      ${auto ? `
+        <p>A Google window opened. Choose the account that owns the channel and press <strong>Allow</strong>.</p>
+        <p class="hint">This window closes by itself when it's done.</p>
+        <div class="spinner-row"><span class="spinner"></span> Waiting for Google…</div>` : `
+        <ol class="oauth-steps">
+          <li>In the Google window, choose the account that owns the channel and press <strong>Allow</strong>.</li>
+          <li>The window then shows <em>"localhost refused to connect"</em> — that's expected.
+              Copy the <strong>whole address</strong> from its address bar.</li>
+          <li>Paste it here:</li>
+        </ol>
+        <div class="row"><input class="oauth-url" type="text" placeholder="http://localhost:8799/?state=...&code=...">
+          <button class="btn btn-primary oauth-go">Finish</button></div>
+        <p class="hint small">Want it automatic? Upload a Google <em>Web application</em> OAuth client
+          (redirect URI <span class="mono">${esc(res.callback || "")}</span>) in Setup guide → YouTube.</p>`}
+      <p class="oauth-err hint"></p>
+      <p class="hint small">No window? <a class="reopen" href="${esc(res.auth_url)}">Open Google sign-in again</a></p>
+    </div>`;
+  document.body.appendChild(m);
+  const err = m.querySelector(".oauth-err");
+  m.querySelector(".modal-x").onclick = closeOAuthDialog;
+  m.querySelector(".reopen").onclick = (e) => { e.preventDefault(); openPopup(res.auth_url); };
+  const done = (name) => {
+    closeOAuthDialog();
+    msgEl.textContent = `✓ ${name || "Channel"} connected to YouTube`;
+    channelSig = ""; refreshAll();
+  };
+  if (auto) {
+    const onMsg = (ev) => {
+      if (ev.origin !== location.origin || ev.data?.type !== "yt-signin") return;
+      window.removeEventListener("message", onMsg);
+      if (ev.data.ok) done(ev.data.channel); else err.textContent = `✗ ${ev.data.error}`;
+    };
+    window.addEventListener("message", onMsg);
+    watchConnect(cid, msgEl, () => done());
     return;
   }
-  msgEl.innerHTML = `
-    <div class="oauth-box">
-      <p class="hint">Tip: make this automatic by uploading a Google <em>Web application</em> OAuth client
-      (redirect URI <span class="mono">${esc(res.callback)}</span>) in Setup → YouTube.</p>
-      <p><strong>1.</strong> A Google tab opened (if not, <a href="${esc(res.auth_url)}" target="_blank" rel="noopener">click here</a>).
-      Choose the account that owns the channel and press <em>Allow</em>.</p>
-      <p><strong>2.</strong> You'll land on a page that says <em>"This site can't be reached / localhost refused to connect"</em> — that's expected.
-      Copy the <strong>whole address</strong> from the browser's address bar (it starts with <span class="mono">http://localhost:8799/?</span>).</p>
-      <p><strong>3.</strong> Paste it here:</p>
-      <div class="row"><input class="oauth-url" type="text" placeholder="http://localhost:8799/?state=...&code=...">
-      <button class="btn btn-primary oauth-go">Finish sign-in</button></div>
-    </div>`;
-  const go = msgEl.querySelector(".oauth-go");
+  const input = m.querySelector(".oauth-url");
+  const go = m.querySelector(".oauth-go");
+  setTimeout(() => input.focus(), 50);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
   go.onclick = async () => {
-    const url = msgEl.querySelector(".oauth-url").value.trim();
-    if (!url) return;
-    go.disabled = true;
+    const url = input.value.trim();
+    if (!url) { err.textContent = "Paste the address first."; return; }
+    go.disabled = true; err.textContent = "Connecting…";
     const r = await API.post(`/api/channels/${cid}/oauth`, { url });
     go.disabled = false;
-    if (r.ok) { msgEl.textContent = `✓ ${r.channel} connected to YouTube`; channelSig = ""; refreshAll(); }
-    else { const e = msgEl.querySelector(".oauth-err") || msgEl.appendChild(document.createElement("p"));
-           e.className = "oauth-err hint"; e.textContent = `✗ ${r.error}`; }
+    if (r.ok) done(r.channel); else err.textContent = `✗ ${r.error}`;
   };
 }
 
-function watchConnect(cid, msgEl) {
+function startSignIn(cid, res, msgEl) {
+  if (!res.ok) { msgEl.textContent = `✗ ${res.error}`; return; }
+  const pop = openPopup(res.auth_url);
+  oauthDialog(cid, res, msgEl);
+  if (!pop) {
+    const e = document.querySelector("#oauthModal .oauth-err");
+    if (e) e.textContent = "Your browser blocked the popup — click “Open Google sign-in again” below.";
+  }
+}
+
+function watchConnect(cid, msgEl, onDone) {
   const t = setInterval(async () => {
+    if (onDone && !document.getElementById("oauthModal")) { clearInterval(t); return; }
     const s = await API.get("/api/channels");
     const ch = s.channels.find((c) => c.id === cid);
-    if (ch && ch.connected) {
+    if (ch && ch.connected && (!onDone || ch.connected_at !== undefined || true)) {
       clearInterval(t);
+      if (onDone) { onDone(); return; }
       msgEl.textContent = `✓ ${ch.name} connected`;
       channelSig = "";
       refreshAll();

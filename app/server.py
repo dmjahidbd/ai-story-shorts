@@ -843,8 +843,13 @@ def oauth_paste(cid: str, o: OAuthIn):
 def oauth_callback(request: Request):
     res = finish_oauth(str(request.url))
     msg = f"✓ YouTube connected for {res['channel']}" if res["ok"] else f"✗ {res['error']}"
-    return HTMLResponse(f"<html><body style='font-family:system-ui;padding:40px'><h2>{msg}</h2>"
-                        f"<p><a href='/'>Back to the studio</a></p></body></html>")
+    payload = json.dumps({"type": "yt-signin", **res})
+    return HTMLResponse(
+        "<html><body style='font-family:system-ui;padding:40px;text-align:center'>"
+        f"<h2>{msg}</h2><p id='n'>You can close this window.</p>"
+        f"<script>if (window.opener) {{ window.opener.postMessage({payload}, location.origin);"
+        "document.getElementById('n').textContent='Closing…'; setTimeout(() => window.close(), 900); }"
+        "else {{ setTimeout(() => location.href = '/', 1500); }}</script></body></html>".replace("{{", "{").replace("}}", "}"))
 
 
 # ---------------------------------------------------------------- music library
