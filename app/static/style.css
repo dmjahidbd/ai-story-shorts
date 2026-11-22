@@ -9,6 +9,28 @@
   --gold-dim: #8a6524;
   --green: #4fbf7d;
   --red: #e05d5d;
+  --topbar-bg: linear-gradient(180deg, #18181c, #141417);
+  --input-bg: #222227;
+  --scrollbar-bg: #2c2c33;
+  --scrollbar-thumb: #444;
+}
+
+/* Light theme */
+body.light {
+  --bg: #f5f5f7;
+  --surface: #ffffff;
+  --surface-2: #e8e8ec;
+  --border: #d1d1d6;
+  --text: #1a1a1e;
+  --muted: #6b6b75;
+  --gold: #c48a1a;
+  --gold-dim: #a07020;
+  --green: #2a9d5c;
+  --red: #d04040;
+  --topbar-bg: linear-gradient(180deg, #e8e8ec, #dddde2);
+  --input-bg: #f0f0f4;
+  --scrollbar-bg: #e0e0e4;
+  --scrollbar-thumb: #b0b0b4;
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -28,7 +50,7 @@ h2 { font-size: 0.95rem; font-weight: 500; text-transform: uppercase; letter-spa
 .topbar {
   display: flex; align-items: center; justify-content: space-between;
   padding: 0.6rem 1.2rem; border-bottom: 1px solid var(--border);
-  background: linear-gradient(180deg, #18181c, #141417);
+  background: var(--topbar-bg);
 }
 .brand { display: flex; align-items: center; gap: 0.6rem; }
 .brand-mark {
@@ -103,7 +125,7 @@ h2 { font-size: 0.95rem; font-weight: 500; text-transform: uppercase; letter-spa
 .field label { display: block; font-size: 0.7rem; font-weight: 700; color: var(--muted); margin-bottom: 0.25rem; letter-spacing: 0.03em; }
 select, input[type="text"] {
   width: 100%; padding: 0.4rem 0.5rem; border-radius: 6px;
-  background: var(--surface-2); border: 1px solid var(--border);
+  background: var(--input-bg); border: 1px solid var(--border);
   color: var(--text); font-family: inherit; font-size: 0.8rem;
 }
 select:focus, input:focus { outline: 1px solid var(--gold); }
@@ -343,3 +365,80 @@ details.adv summary { cursor: pointer; font-size: 0.68rem; color: var(--muted); 
 .step-item.step-done { color: var(--green); }
 .step-item.step-active { color: var(--gold); font-weight: 600; }
 .step-detail { margin-top: 0.15rem; font-size: 0.65rem; color: var(--muted); }
+
+/* ---- Mobile responsiveness ---- */
+@media (max-width: 900px) {
+  .topbar { flex-wrap: wrap; gap: 0.4rem; }
+  .top-status { flex-wrap: wrap; gap: 0.3rem; }
+  .brand h1 { font-size: 1.1rem; }
+  .full-width-section { padding: 0 0.6rem; }
+  .card { padding: 0.5rem 0.6rem; }
+  table { font-size: 0.65rem; }
+  table th, table td { padding: 0.2rem 0.15rem; }
+  .ch-grid { grid-template-columns: 1fr; }
+  .key-add.add-channel { grid-template-columns: 1fr; }
+  .settings-drawer { width: 100vw; }
+  .quota-summary { font-size: 0.6rem; }
+  .quota-summary th, .quota-summary td { padding: 0.15rem 0.1rem; }
+  .step-progress { gap: 0.1rem 0.3rem; }
+  .step-item { font-size: 0.55rem; }
+}
+
+@media (max-width: 600px) {
+  .topbar { padding: 0.4rem 0.6rem; }
+  .brand-mark { width: 24px; height: 24px; font-size: 0.6rem; }
+  .brand h1 { font-size: 0.95rem; }
+  .brand-sub { font-size: 0.6rem; }
+  .top-status { gap: 0.2rem; }
+  .btn { font-size: 0.65rem; padding: 0.25rem 0.5rem; }
+  .btn-small { font-size: 0.6rem; padding: 0.2rem 0.4rem; }
+  h2 { font-size: 0.8rem; }
+  .usage-grid { grid-template-columns: 1fr; }
+  .usage-item { text-align: center; }
+  .usage-num { font-size: 1.2rem !important; }
+  table { display: block; overflow-x: auto; white-space: nowrap; }
+  .card-queue, .card-videos, .card-log { overflow: hidden; }
+  .scroll-content { height: 150px !important; }
+  .ch-card { padding: 0.4rem 0.5rem; }
+  .ch-head .ch-name { font-size: 0.75rem; }
+  .modal { width: 95vw; padding: 0.6rem 0.8rem; }
+}
+
+/* ---- Statistics section ---- */
+.stats-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 0.5rem; margin-bottom: 0.5rem;
+}
+.stat-card {
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 6px; padding: 0.5rem 0.6rem; text-align: center;
+}
+.stat-value {
+  font-size: 1.4rem; font-weight: 700; color: var(--gold);
+  font-family: "Clash Display", sans-serif;
+}
+.stat-label {
+  font-size: 0.6rem; color: var(--muted); text-transform: uppercase;
+  letter-spacing: 0.05em; margin-top: 0.1rem;
+}
+.stat-sub {
+  font-size: 0.55rem; color: var(--muted); margin-top: 0.1rem;
+}
+
+/* ---- Channel comparison ---- */
+.comparison-table { width: 100%; border-collapse: collapse; font-size: 0.7rem; }
+.comparison-table th {
+  text-align: left; font-size: 0.58rem; text-transform: uppercase;
+  letter-spacing: 0.06em; color: var(--muted); padding: 0.2rem 0.3rem;
+  border-bottom: 1px solid var(--border);
+}
+.comparison-table td { padding: 0.2rem 0.3rem; border-bottom: 1px solid var(--border); }
+.comparison-table .num { text-align: right; font-family: ui-monospace, monospace; }
+
+/* ---- Batch operations ---- */
+.batch-bar {
+  display: flex; align-items: center; gap: 0.4rem; padding: 0.4rem 0.6rem;
+  background: var(--surface-2); border: 1px solid var(--border);
+  border-radius: 6px; margin-bottom: 0.5rem; flex-wrap: wrap;
+}
+.batch-bar select, .batch-bar input { width: auto; max-width: 200px; }

@@ -864,6 +864,14 @@ async def require_login(request: Request, call_next):
     return RedirectResponse("/login", status_code=303)
 
 
+@app.get("/")
+def dashboard(request: Request):
+    """Serve the main dashboard for authenticated users, or redirect to login."""
+    if not AUTH_HASH or valid_session(request.cookies.get(COOKIE)):
+        return FileResponse(STATIC / "index.html")
+    return RedirectResponse("/login", status_code=303)
+
+
 @app.get("/login")
 def login_form(request: Request):
     if not AUTH_HASH or valid_session(request.cookies.get(COOKIE)):
@@ -1049,6 +1057,20 @@ def status():
     pending = load_pending_uploads()
     # Load step-by-step progress for the currently running channel
     progress = load_running_progress(S.running)
+    # Build detailed pending list with video info
+    pending_list = []
+    for folder, info in pending.items():
+        meta_file = OUT / folder / "metadata.json"
+        meta = load_json(meta_file, {})
+        ch = get_channel(info.get("channel_id"))
+        pending_list.append({
+            "folder": folder,
+            "channel_id": info.get("channel_id"),
+            "channel_name": ch["name"] if ch else "Unknown",
+            "upload_at": info.get("upload_at", 0),
+            "title": meta.get("title", folder),
+            "duration_sec": meta.get("duration_sec", 0),
+        })
     return {
         "running": S.running is not None,
         "running_channel": (get_channel(S.running) or {}).get("name") if S.running else None,
@@ -1056,6 +1078,7 @@ def status():
         "running_progress": progress,
         "queue": [{"channel_id": q[0], "trigger": q[1]} for q in S.queue],
         "pending_uploads": len(pending),
+        "pending_list": pending_list,
         "paused": S.paused,
         "pause_reason": S.pause_reason,
         "last_run": S.last_run,
@@ -1598,6 +1621,7 @@ def resume():
 @app.get("/api/videos")
 def videos():
     uploads = load_json(UPLOADS_FILE, {})
+    pending = load_pending_uploads()
     out = []
     if OUT.exists():
         for d in sorted(OUT.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -1609,6 +1633,7 @@ def videos():
             up = uploads.get(d.name) or {}
             ch = get_channel(meta.get("channel_id") or "")
             yt_id = up.get("youtube_id")
+            is_pending = d.name in pending
             out.append({
                 "date": d.name,
                 "title": meta.get("title", d.name),
@@ -1616,6 +1641,7 @@ def videos():
                 "duration": meta.get("duration_sec"),
                 "made_for": meta.get("channel_name") or (ch or {}).get("name"),
                 "uploaded": bool(yt_id),
+                "pending_upload": is_pending,
                 "offline": bool(up.get("offline")),
                 "channel": up.get("channel"),
                 "youtube_id": yt_id,
@@ -1630,6 +1656,30 @@ def upload_now():
     return {"ok": True, "uploaded": upload_pending()}
 
 
+@app.post("/api/upload/{folder}")
+def upload_one_now(folder: str):
+    """Upload a specific pending video immediately."""
+    import re
+    if not re.match(r'^\d{4}-\d{2}-\d{2}-[a-f0-9]+$', folder):
+        return {"ok": False, "error": "invalid folder name"}
+    path = OUT / folder
+    if not (path / "final.mp4").exists():
+        return {"ok": False, "error": "video file not found"}
+    result = upload_one(path)
+    if result:
+        # Remove from pending uploads
+        pending = load_pending_uploads()
+        pending.pop(folder, None)
+        save_pending_uploads(pending)
+        # Increment today's count for the channel
+        meta = load_json(path / "metadata.json", {})
+        cid = meta.get("channel_id")
+        if cid:
+            _inc_today_count(cid)
+        return {"ok": True, "youtube_id": result, "title": meta.get("title", folder)}
+    return {"ok": False, "error": "upload failed or already uploaded"}
+
+
 class UploadTo(BaseModel):
     channel_id: str
 
@@ -1639,13 +1689,39 @@ def upload_video_to(day: str, u: UploadTo):
     d = OUT / day
     if not d.is_dir() or "/" in day or ".." in day:
         return {"ok": False, "error": "video not found"}
+    # If no channel_id provided, use the video's original channel from metadata
+    if not u.channel_id:
+        meta = load_json(d / "metadata.json", {})
+        cid = meta.get("channel_id", "")
+        if cid:
+            ch = get_channel(cid)
+            if ch and is_connected(ch):
+                return _do_upload_one(d, cid)
+        # Fallback: use first connected channel
+        for ch in load_channels():
+            if is_connected(ch):
+                return _do_upload_one(d, ch["id"])
+        return {"ok": False, "error": "no connected YouTube channel found"}
     ch = get_channel(u.channel_id)
     if not ch or not is_connected(ch):
         return {"ok": False, "error": "that channel isn't signed in to YouTube"}
-    res = upload_one(d, force_channel=u.channel_id)
+    return _do_upload_one(d, u.channel_id)
+
+
+def _do_upload_one(d, cid):
+    """Upload a single video folder to YouTube via the given channel."""
+    res = upload_one(d, force_channel=cid)
     if res in (None, "offline"):
         return {"ok": False, "error": "upload failed or already uploaded — see the log"}
-    return {"ok": True, "youtube_id": res}
+    # Remove from pending uploads
+    pending = load_pending_uploads()
+    pending.pop(d.name, None)
+    save_pending_uploads(pending)
+    # Increment today's count
+    meta = load_json(d / "metadata.json", {})
+    if cid:
+        _inc_today_count(cid)
+    return {"ok": True, "youtube_id": res, "title": meta.get("title", d.name)}
 
 
 @app.get("/api/video/{day}")
@@ -1731,7 +1807,7 @@ def logs():
         return {"logs": S.logs[-120:]}
 
 
-app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")
+app.mount("/static", StaticFiles(directory=str(STATIC), html=False), name="static")
 
 
 @app.on_event("startup")

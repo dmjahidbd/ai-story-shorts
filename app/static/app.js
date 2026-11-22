@@ -641,7 +641,7 @@ $("addChannel").onclick = async () => {
   refreshAll();
 };
 
-/* ============ DAILY QUOTA SUMMARY ============ */
+/* ============ CHANNEL QUOTA (merged summary + comparison) ============ */
 function renderQuotaSummary(s) {
   const rows = $("quotaRows");
   const empty = $("quotaEmpty");
@@ -654,33 +654,35 @@ function renderQuotaSummary(s) {
   empty.classList.add("hidden");
   channels.forEach(ch => {
     if (!ch.enabled) return;
+    const niche = ch.niche === "mixed" ? "Mixed" : ch.niche === "custom" ? (ch.custom_niche || "Custom") : (ch.niche || "—").replace(/_/g, " ");
+    const lang = (ch.language || "en").toUpperCase();
     const daily = ch.daily_video_count || 1;
     const done = ch.today_count || 0;
     const pending = ch.pending_count || 0;
     const generating = ch.running ? 1 : 0;
-    const total = done + pending + generating;
+    const connected = ch.connected ? '✓' : '✗';
     const pct = Math.min(100, Math.round((done / daily) * 100));
     const barClass = pct >= 100 ? "full" : pct >= 75 ? "warn" : "";
-    // Next upload countdown
     let nextUploadHtml = "—";
     if (ch.next_run) {
-      const ts = ch.next_run;
-      nextUploadHtml = `<span class="countdown-timer" data-ts="${ts}">calculating...</span>`;
+      nextUploadHtml = `<span class="countdown-timer" data-ts="${ch.next_run}">calculating...</span>`;
     }
-    const genBadge = generating ? '<span class="tag-generating">●</span>' : '';
+    const genBadge = generating ? '<span class="tag-generating">●</span>' : '—';
     const tr = document.createElement("tr");
     tr.innerHTML = `
-      <td>${esc(ch.name)}</td>
-      <td>${daily}/day</td>
-      <td>${done}</td>
-      <td>${pending > 0 ? '<span class="tag-ready">📦 ' + pending + '</span>' : '0'}</td>
+      <td><strong>${esc(ch.name)}</strong></td>
+      <td>${esc(niche)}</td>
+      <td>${lang}</td>
+      <td class="num">${daily}</td>
+      <td class="num">${done}</td>
+      <td class="num">${pending > 0 ? '📦 ' + pending : '0'}</td>
       <td>${genBadge}</td>
+      <td>${connected}</td>
       <td><div class="quota-bar"><div class="quota-bar-fill ${barClass}" style="width:${pct}%"></div></div> ${pct}%</td>
       <td>${nextUploadHtml}</td>
     `;
     rows.appendChild(tr);
   });
-  // Update countdown timers
   updateCountdowns();
 }
 
@@ -757,14 +759,13 @@ function buildProgressHtml(progress, status) {
   return '<span class="muted small">—</span>';
 }
 
-/* ============ QUEUE TABLE ============ */
+/* ============ QUEUE TABLE (generating + queued only, no ready uploads) ============ */
 function renderQueue(s) {
   const rows = $("queueRows");
   const empty = $("queueEmpty");
   const countEl = $("queueCount");
   rows.innerHTML = "";
 
-  // Build queue items from status
   const items = [];
 
   // Currently generating
@@ -798,26 +799,6 @@ function renderQueue(s) {
     });
   }
 
-  // Pending uploads (ready to upload)
-  if (s.pending_uploads && s.pending_uploads > 0) {
-    // Find the earliest next_run timestamp from channels
-    let earliestTs = 0;
-    s.channels?.forEach(ch => {
-      if (ch.next_run && ch.next_run > Date.now()/1000) {
-        if (!earliestTs || ch.next_run < earliestTs) earliestTs = ch.next_run;
-      }
-    });
-    const etaDisplay = earliestTs > 0 ? `<span class="countdown-timer" data-ts="${earliestTs.toFixed(1)}">calculating...</span>` : "Next upload slot";
-    items.push({
-      channel: "—",
-      status: "ready",
-      statusLabel: `📦 ${s.pending_uploads} waiting to upload`,
-      estimated: etaDisplay,
-      progress: 100,
-      action: "upload-now"
-    });
-  }
-  // Update countdowns after rendering
   setTimeout(updateCountdowns, 50);
 
   const total = items.length;
@@ -836,12 +817,9 @@ function renderQueue(s) {
       actionHtml = `<button class="btn btn-small btn-danger queue-cancel">Cancel</button>`;
     } else if (item.action === "remove") {
       actionHtml = `<button class="btn btn-small queue-remove">Remove</button>`;
-    } else if (item.action === "upload-now") {
-      actionHtml = `<button class="btn btn-small btn-primary queue-upload">Upload now</button>`;
     } else {
       actionHtml = "—";
     }
-    // Build step-by-step progress HTML
     const progressHtml = buildProgressHtml(item.progress, item.status);
     tr.innerHTML = `
       <td>${esc(item.channel)}</td>
@@ -858,15 +836,11 @@ function renderQueue(s) {
         refreshStatus();
       };
     }
-    const uploadBtn = tr.querySelector(".queue-upload");
-    if (uploadBtn) {
-      uploadBtn.onclick = async () => {
-        uploadBtn.disabled = true;
-        uploadBtn.textContent = "Uploading…";
-        const res = await API.post("/api/upload");
-        uploadBtn.disabled = false;
-        flash($("runInfo"), `Uploaded ${res.uploaded || 0} video(s)`);
-        refreshAll();
+    const removeBtn = tr.querySelector(".queue-remove");
+    if (removeBtn) {
+      removeBtn.onclick = async () => {
+        const res = await API.post("/api/cancel");
+        refreshStatus();
       };
     }
     rows.appendChild(tr);
@@ -964,10 +938,34 @@ async function refreshUsage() {
   } catch (e) { /* ignore */ }
 }
 
+/* ============ STATISTICS (merged into Usage section) ============ */
+function renderStatistics(s) {
+  const videos = s.videos || [];
+  const channels = s.channels || [];
+  const totalVideos = videos.length;
+  const uploaded = videos.filter(v => v.uploaded).length;
+  const pending = s.pending_uploads || 0;
+  const activeChannels = channels.filter(c => c.enabled).length;
+  const successRate = totalVideos > 0 ? Math.round((uploaded / totalVideos) * 100) : 0;
+
+  // Merged usage section elements
+  $("uVideosSub").textContent = `uploaded: ${uploaded}`;
+  $("statPending").textContent = pending;
+  $("statChannels").textContent = activeChannels;
+  $("statChannelsSub").textContent = `${channels.length} total`;
+  $("statSuccessRate").textContent = totalVideos > 0 ? `${successRate}%` : '—';
+  $("statSuccessSub").textContent = `${uploaded}/${totalVideos}`;
+}
+
 async function refreshVideos() {
   try {
     const v = await API.get("/api/videos");
     $("uVideos").textContent = v.videos.length;
+    // Update statistics with video data
+    if (ST) {
+      ST.videos = v.videos;
+      renderStatistics(ST);
+    }
     const rows = $("videoRows");
     rows.innerHTML = "";
     $("videoCount").textContent = `(${v.videos.length})`;
@@ -976,11 +974,13 @@ async function refreshVideos() {
     v.videos.forEach((x) => {
       const tr = document.createElement("tr");
       let status;
+      let actionHtml = "<span class='muted'>—</span>";
       if (x.uploaded) {
         status = `<span class="tag-up">✓ <a href="https://youtu.be/${esc(x.youtube_id)}" target="_blank" rel="noopener">uploaded</a></span>` +
           (x.channel ? `<span class="muted small"> ${esc(x.channel)}</span>` : "");
       } else if (x.pending_upload) {
-        status = `<span class="tag-ready">📦 Ready to upload</span>`;
+        status = `<span class="tag-ready">📦 Ready</span>`;
+        actionHtml = `<button class="btn btn-small btn-primary video-upload-btn" data-date="${esc(x.date)}">Upload</button>`;
       } else {
         status = `<span class="${x.offline ? "tag-off" : "tag-pending"}">${x.offline ? "local" : "pending"}</span>`;
       }
@@ -990,7 +990,30 @@ async function refreshVideos() {
       tr.innerHTML = `<td class="date">${esc(x.date.replace("_", " "))}${x.made_for ? `<span class="topic-cell">for ${esc(x.made_for)}</span>` : ""}</td>
         <td class="title-cell"><a href="/api/video/${encodeURIComponent(x.date)}" target="_blank" rel="noopener">${esc(x.title)}</a>
           <span class="topic-cell">${esc(x.topic)}${x.images ? ` · images: ${esc([...new Set(x.images)].join(", "))}` : ""}</span></td>
-        <td class="num">${fmtDur(x.duration)}</td><td class="yt-link">${ytLink}</td><td>${status}</td>`;
+        <td class="num">${fmtDur(x.duration)}</td><td class="yt-link">${ytLink}</td><td>${status}</td><td>${actionHtml}</td>`;
+      // Upload button handler
+      const uploadBtn = tr.querySelector(".video-upload-btn");
+      if (uploadBtn) {
+        uploadBtn.onclick = async () => {
+          const date = uploadBtn.dataset.date;
+          uploadBtn.disabled = true;
+          uploadBtn.textContent = "Uploading…";
+          try {
+            const res = await API.post(`/api/videos/${encodeURIComponent(date)}/upload`, { channel_id: "" });
+            if (res.ok) {
+              uploadBtn.textContent = "✓";
+              uploadBtn.className = "btn btn-small";
+            } else {
+              uploadBtn.textContent = "✗";
+              uploadBtn.className = "btn btn-small btn-danger";
+            }
+          } catch (e) {
+            uploadBtn.textContent = "✗";
+            uploadBtn.className = "btn btn-small btn-danger";
+          }
+          setTimeout(() => refreshAll(), 1500);
+        };
+      }
       rows.appendChild(tr);
     });
   } catch (e) { /* ignore */ }
@@ -1157,6 +1180,21 @@ async function loop() {
   await refreshAll();
   setTimeout(loop, 5000);
 }
+
+/* ============ THEME TOGGLE ============ */
+function applyTheme(theme) {
+  document.body.classList.toggle("light", theme === "light");
+  const btn = $("themeToggle");
+  if (btn) btn.textContent = theme === "light" ? "☀️ Theme" : "🌙 Theme";
+  localStorage.setItem("aistudio_theme", theme);
+}
+// Load saved theme
+const savedTheme = localStorage.getItem("aistudio_theme") || "dark";
+applyTheme(savedTheme);
+$("themeToggle").onclick = () => {
+  const current = document.body.classList.contains("light") ? "light" : "dark";
+  applyTheme(current === "light" ? "dark" : "light");
+};
 
 API.get("/api/setup").then((s) => { if (!s.setup_done) openWizard(); });
 loop();
