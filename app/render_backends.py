@@ -27,8 +27,12 @@ def ffmpeg_has_ass(ffmpeg):
 
 
 # ---------------------------------------------------------------- local
-def render_local(ffmpeg, video, audio, ass, out):
-    subprocess.run([ffmpeg, "-y", "-i", str(video), "-i", str(audio), "-vf", f"ass={ass}"]
+def render_local(ffmpeg, video, audio, ass, out, watermark_text=None):
+    vf = f"ass={ass}"
+    if watermark_text:
+        # Add watermark text at bottom-right corner
+        vf += f",drawtext=text='{watermark_text}':fontsize=24:fontcolor=white@0.5:borderw=1:bordercolor=black@0.5:x=(w-text_w)-20:y=(h-text_h)-20"
+    subprocess.run([ffmpeg, "-y", "-i", str(video), "-i", str(audio), "-vf", vf]
                    + FINAL_ARGS.split() + [str(out)], check=True, capture_output=True, text=True)
 
 
@@ -202,7 +206,7 @@ def backend_order(cfg, ffmpeg, rendi_keys):
     return avail   # auto: local, then rendi, then remote
 
 
-def render_final(cfg, ffmpeg, rendi_keys, video, audio, ass, out, tag, log=print):
+def render_final(cfg, ffmpeg, rendi_keys, video, audio, ass, out, tag, log=print, watermark_text=None):
     order = backend_order(cfg, ffmpeg, rendi_keys)
     if not order:
         raise RuntimeError("no way to render captions: install ffmpeg-full, add a Rendi key, "
@@ -211,7 +215,7 @@ def render_final(cfg, ffmpeg, rendi_keys, video, audio, ass, out, tag, log=print
     for b in order:
         try:
             if b == "local":
-                render_local(ffmpeg, video, audio, ass, out)
+                render_local(ffmpeg, video, audio, ass, out, watermark_text=watermark_text)
             elif b == "rendi":
                 render_rendi(rendi_keys, video, audio, ass, out, tag, log)
             else:

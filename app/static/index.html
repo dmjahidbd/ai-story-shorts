@@ -259,6 +259,41 @@
       </div>
 
       <div class="card">
+        <h2>Batch operations</h2>
+        <p class="hint">Generate multiple videos at once or paste custom topics for bulk generation.</p>
+
+        <details class="adv">
+          <summary>Pre-generate videos</summary>
+          <p class="hint small">Queue multiple videos ahead of schedule. They'll be generated one by one and uploaded at their scheduled times.</p>
+          <div class="field">
+            <label for="batchChannel">Channel</label>
+            <select id="batchChannel"></select>
+          </div>
+          <div class="field">
+            <label for="batchCount">Number of videos</label>
+            <input id="batchCount" type="number" min="1" max="20" value="3">
+          </div>
+          <button id="batchGenerateBtn" class="btn btn-primary">Queue batch generation</button>
+          <p id="batchMsg" class="hint"></p>
+        </details>
+
+        <details class="adv">
+          <summary>Bulk topic input</summary>
+          <p class="hint small">Paste topics (one per line). Each topic becomes a separate video queued for generation.</p>
+          <div class="field">
+            <label for="batchTopicChannel">Channel</label>
+            <select id="batchTopicChannel"></select>
+          </div>
+          <div class="field">
+            <label for="batchTopics">Topics (one per line)</label>
+            <textarea id="batchTopics" rows="6" placeholder="The history of the Great Wall&#10;Why volcanoes erupt&#10;How black holes form"></textarea>
+          </div>
+          <button id="batchTopicsBtn" class="btn btn-primary">Queue topics for generation</button>
+          <p id="batchTopicsMsg" class="hint"></p>
+        </details>
+      </div>
+
+      <div class="card">
         <h2>AI providers</h2>
         <div class="field">
           <label for="scriptProvider">Script writing</label>
@@ -345,6 +380,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=15"></script>
+<script src="/static/app.js?v=17"></script>
 </body>
 </html>

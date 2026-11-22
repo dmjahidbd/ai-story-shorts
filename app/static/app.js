@@ -10,6 +10,10 @@ const API = {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body || {}),
   }).then(_json),
+  postForm: (p, formData) => fetch(p, {
+    method: "POST",
+    body: formData,
+  }).then(_json),
   del: (p) => fetch(p, { method: "DELETE" }).then(_json),
 };
 
@@ -533,6 +537,45 @@ function renderChannels(s) {
           <p class="hint small">Upload a separate Google OAuth client_secret.json for this channel.</p>
         </div>
       </details>
+      <details class="adv">
+        <summary>Video editing</summary>
+        <div class="field">
+          <label>Watermark text</label>
+          <input type="text" class="ch-watermark" value="${esc(ch.watermark_text || "")}" placeholder="e.g. My Channel Name">
+          <p class="hint small">Text shown at bottom-right of every video. Leave empty for no watermark.</p>
+        </div>
+        <div class="field">
+          <label>Custom thumbnail</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-thumb-input" accept="image/*" style="flex:1">
+            <button class="btn ch-thumb-upload">Upload</button>
+            <button class="btn btn-danger ch-thumb-del ${ch.thumbnail_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-thumb-status hint small">${ch.thumbnail_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">1280×720 recommended. Used when uploading to YouTube.</p>
+        </div>
+        <div class="field">
+          <label>Intro clip</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-intro-input" accept="video/*" style="flex:1">
+            <button class="btn ch-intro-upload">Upload</button>
+            <button class="btn btn-danger ch-intro-del ${ch.intro_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-intro-status hint small">${ch.intro_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">Short MP4 clip played before each video (1-3 seconds).</p>
+        </div>
+        <div class="field">
+          <label>Outro clip</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-outro-input" accept="video/*" style="flex:1">
+            <button class="btn ch-outro-upload">Upload</button>
+            <button class="btn btn-danger ch-outro-del ${ch.outro_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-outro-status hint small">${ch.outro_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">Short MP4 clip played after each video (1-3 seconds).</p>
+        </div>
+        <button class="btn ch-save-watermark">Save watermark</button>
+      </details>
       <div class="ch-actions">
         <button class="btn btn-primary ch-save">Save</button>
         <button class="btn ch-gen">Generate now</button>
@@ -619,6 +662,65 @@ function renderChannels(s) {
         } else flash(msg, `✗ ${res.error}`);
       };
     }
+    // Video editing: watermark save
+    const saveWatermark = q(".ch-save-watermark");
+    if (saveWatermark) {
+      saveWatermark.onclick = async () => {
+        const res = await API.post(`/api/channels/${ch.id}/video-edit`, { watermark_text: q(".ch-watermark").value });
+        flash(msg, res.ok ? "✓ Watermark saved" : `✗ ${res.error}`);
+      };
+    }
+    // Video editing: asset upload helpers
+    const uploadAsset = async (type, inputEl, uploadBtn, delBtn, statusEl) => {
+      const f = inputEl.files[0];
+      if (!f) { flash(msg, "Pick a file first."); return; }
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = "Uploading…";
+      try {
+        const formData = new FormData();
+        formData.append("type", type);
+        formData.append("file", f);
+        const res = await API.postForm(`/api/channels/${ch.id}/upload-asset`, formData);
+        if (res.ok) {
+          delBtn.classList.remove("hidden");
+          statusEl.textContent = "✓ Uploaded";
+          flash(msg, `✓ ${type} uploaded`);
+        } else flash(msg, `✗ ${res.error}`);
+      } finally {
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "Upload";
+      }
+    };
+    const deleteAsset = async (type, delBtn, statusEl) => {
+      if (!confirm(`Remove the ${type}?`)) return;
+      const res = await API.del(`/api/channels/${ch.id}/asset/${type}`);
+      if (res.ok) {
+        delBtn.classList.add("hidden");
+        statusEl.textContent = "None";
+        flash(msg, `✓ ${type} removed`);
+      } else flash(msg, `✗ ${res.error}`);
+    };
+    // Thumbnail
+    const thumbUpload = q(".ch-thumb-upload");
+    if (thumbUpload) {
+      thumbUpload.onclick = () => uploadAsset("thumbnail", q(".ch-thumb-input"), thumbUpload, q(".ch-thumb-del"), q(".ch-thumb-status"));
+    }
+    const thumbDel = q(".ch-thumb-del");
+    if (thumbDel) thumbDel.onclick = () => deleteAsset("thumbnail", thumbDel, q(".ch-thumb-status"));
+    // Intro
+    const introUpload = q(".ch-intro-upload");
+    if (introUpload) {
+      introUpload.onclick = () => uploadAsset("intro", q(".ch-intro-input"), introUpload, q(".ch-intro-del"), q(".ch-intro-status"));
+    }
+    const introDel = q(".ch-intro-del");
+    if (introDel) introDel.onclick = () => deleteAsset("intro", introDel, q(".ch-intro-status"));
+    // Outro
+    const outroUpload = q(".ch-outro-upload");
+    if (outroUpload) {
+      outroUpload.onclick = () => uploadAsset("outro", q(".ch-outro-input"), outroUpload, q(".ch-outro-del"), q(".ch-outro-status"));
+    }
+    const outroDel = q(".ch-outro-del");
+    if (outroDel) outroDel.onclick = () => deleteAsset("outro", outroDel, q(".ch-outro-status"));
     box.appendChild(card);
   });
 }
@@ -788,10 +890,18 @@ function renderQueue(s) {
   if (s.queue && s.queue.length > 0) {
     s.queue.forEach((q, i) => {
       const ch = s.channels?.find(c => c.id === q.channel_id);
+      let statusLabel = i === 0 ? "⏩ Next in queue" : `#${i + 1} in queue`;
+      // Show topic info for batch items
+      if (q.trigger && q.trigger.startsWith("topic:")) {
+        const topic = q.trigger.slice(6);
+        statusLabel = `#${i + 1} — ${topic.length > 40 ? topic.slice(0, 40) + "…" : topic}`;
+      } else if (q.trigger && q.trigger.startsWith("batch-")) {
+        statusLabel = `#${i + 1} batch`;
+      }
       items.push({
         channel: ch?.name || q.channel_id || "Unknown",
         status: "queued",
-        statusLabel: i === 0 ? "⏩ Next in queue" : `#${i + 1} in queue`,
+        statusLabel,
         estimated: "~10-20 min",
         progress: 0,
         action: "remove"
@@ -902,6 +1012,13 @@ async function refreshStatus() {
     const sel = $("runChannel"), cur = sel.value;
     sel.innerHTML = (s.channels || []).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
     if (s.channels.some((c) => c.id === cur)) sel.value = cur;
+    // Batch channel selects
+    const batchSel = $("batchChannel"), batchCur = batchSel.value;
+    batchSel.innerHTML = (s.channels || []).filter(c => c.enabled).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+    if (s.channels.some((c) => c.id === batchCur)) batchSel.value = batchCur;
+    const topicSel = $("batchTopicChannel"), topicCur = topicSel.value;
+    topicSel.innerHTML = (s.channels || []).filter(c => c.enabled).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+    if (s.channels.some((c) => c.id === topicCur)) topicSel.value = topicCur;
 
     // Key provider select
     const kp = $("newKeyProvider"), kcur = kp.value;
@@ -1049,6 +1166,37 @@ $("uploadBtn").onclick = async () => {
   const res = await API.post("/api/upload");
   flash($("runMsg"), `Uploaded ${res.uploaded} video(s) — see the log.`);
   refreshAll();
+};
+
+/* ============ BATCH OPERATIONS ============ */
+$("batchGenerateBtn").onclick = async () => {
+  const channel_id = $("batchChannel").value;
+  const count = parseInt($("batchCount").value) || 3;
+  const msgEl = $("batchMsg");
+  msgEl.textContent = "Queuing…";
+  const res = await API.post("/api/batch-generate", { channel_id, count });
+  if (res.ok) {
+    msgEl.textContent = `✓ Queued ${res.queued} video(s). ${res.daily_remaining} remaining today.`;
+  } else {
+    msgEl.textContent = `✗ ${res.error}`;
+  }
+  setTimeout(() => { msgEl.textContent = ""; }, 5000);
+  refreshStatus();
+};
+$("batchTopicsBtn").onclick = async () => {
+  const channel_id = $("batchTopicChannel").value;
+  const topics = $("batchTopics").value;
+  const msgEl = $("batchTopicsMsg");
+  msgEl.textContent = "Queuing…";
+  const res = await API.post("/api/batch-topics", { channel_id, topics });
+  if (res.ok) {
+    msgEl.textContent = `✓ Queued ${res.queued} topic(s). ${res.daily_remaining} remaining today.`;
+    $("batchTopics").value = "";
+  } else {
+    msgEl.textContent = `✗ ${res.error}`;
+  }
+  setTimeout(() => { msgEl.textContent = ""; }, 5000);
+  refreshStatus();
 };
 
 /* ============ GOOGLE DRIVE BACKUP ============ */

@@ -1262,6 +1262,7 @@ def main():
     ap.add_argument("--date", default=date.today().isoformat(),
                     help="output folder name under output/")
     ap.add_argument("--channel", default="", help="channel id from channels.json")
+    ap.add_argument("--topic", default="", help="custom topic (skips topic picking)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -1290,8 +1291,14 @@ def main():
 
     write_progress(cid, "topic", "Picking topic...")
     print("[1/6] picking topic ...")
-    niche, topic = pick_topic(cfg, state, args.mock)
-    print(f"      niche={niche} topic={topic!r}")
+    if args.topic:
+        # Custom topic provided — skip topic picking
+        niche = cfg["niches"][0] if cfg.get("niches") else "mixed"
+        topic = args.topic
+        print(f"      custom topic={topic!r}")
+    else:
+        niche, topic = pick_topic(cfg, state, args.mock)
+        print(f"      niche={niche} topic={topic!r}")
 
     write_progress(cid, "script", "Writing script...")
     print("[2/6] writing script ...")
@@ -1363,7 +1370,7 @@ def main():
 
     render_used = render_backends.render_final(
         cfg, FFMPEG, provider_keys("rendi"), silent_video, full_audio, ass_file, final_mp4,
-        tag=out_dir.name)
+        tag=out_dir.name, watermark_text=channel.get("watermark_text") if channel else None)
     print(f"      final render done ({render_used})")
 
     write_progress(cid, "metadata", "Writing metadata...")

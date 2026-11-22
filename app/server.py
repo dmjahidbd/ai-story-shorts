@@ -190,6 +190,10 @@ CHANNEL_DEFAULTS = {
     "language": "en", "interval_minutes": 1440, "privacy": "public",
     "made_for_kids": False, "script_provider": "", "image_provider": "", "length": "long",
     "daily_video_count": 1,    # how many videos to generate per day
+    "watermark_text": "",      # text watermark on videos
+    "thumbnail_file": "",      # custom thumbnail filename
+    "intro_file": "",          # intro clip filename
+    "outro_file": "",          # outro clip filename
 }
 LENGTH_OPTIONS = {"short": "Short · ~30 s (6 scenes)", "medium": "Medium · ~45 s (9 scenes)",
                   "long": "Long · ~60 s (12 scenes)"}
@@ -391,9 +395,16 @@ def run_pipeline(cid, trigger):
         S.log(f"generation started for '{ch['name']}' ({trigger})")
         env = os.environ.copy()
         env.pop("GEMINI_KEYS", None)   # pipeline reads keys.json itself
-        S.proc = subprocess.Popen(
-            [sys.executable, "-u", str(ROOT / "pipeline.py"), "--channel", cid, "--date", folder],
-            cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        # Build pipeline command args
+        cmd = [sys.executable, "-u", str(ROOT / "pipeline.py"), "--channel", cid, "--date", folder]
+        # Check if this is a custom topic trigger
+        custom_topic = ""
+        if trigger.startswith("topic:"):
+            custom_topic = trigger[6:]  # extract topic after "topic:"
+            cmd.append("--topic")
+            cmd.append(custom_topic)
+            S.log(f"      custom topic: {custom_topic!r}")
+        S.proc = subprocess.Popen(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
         for line in S.proc.stdout:
             line = line.rstrip()
             if line and "HTTPS proxies" not in line:
@@ -1228,6 +1239,10 @@ class ChannelSettings(BaseModel):
     image_provider: str = ""
     length: str = "long"
     daily_video_count: int = 1
+    watermark_text: str = ""
+    thumbnail_file: str = ""
+    intro_file: str = ""
+    outro_file: str = ""
 
 
 @app.get("/api/channels")
@@ -1350,6 +1365,80 @@ def delete_channel_client_secret(cid: str):
             break
     save_channels(chs)
     S.log(f"client_secret.json removed for channel '{ch['name']}'")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- video editing uploads
+ASSETS_DIR = ROOT / "assets"
+
+
+class VideoEditIn(BaseModel):
+    watermark_text: str = ""
+
+
+@app.post("/api/channels/{cid}/video-edit")
+def update_video_edit(cid: str, e: VideoEditIn):
+    """Update watermark text for a channel."""
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            c["watermark_text"] = e.watermark_text
+    save_channels(chs)
+    return {"ok": True}
+
+
+@app.post("/api/channels/{cid}/upload-asset")
+async def upload_channel_asset(cid: str, request: Request):
+    """Upload a thumbnail, intro clip, or outro clip for a channel."""
+    from fastapi import UploadFile
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    form = await request.form()
+    asset_type = form.get("type", "")
+    file: UploadFile = form.get("file")
+    if not file or not asset_type:
+        return {"ok": False, "error": "missing file or type"}
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    ext = Path(file.filename).suffix or ".png"
+    if asset_type == "thumbnail":
+        filename = f"thumbnail_{cid}{ext}"
+    elif asset_type in ("intro", "outro"):
+        ext = ".mp4"
+        filename = f"{asset_type}_{cid}.mp4"
+    else:
+        return {"ok": False, "error": "invalid asset type"}
+    filepath = ASSETS_DIR / filename
+    content = await file.read()
+    filepath.write_bytes(content)
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            key = f"{asset_type}_file"
+            c[key] = filename
+    save_channels(chs)
+    return {"ok": True, "filename": filename}
+
+
+@app.delete("/api/channels/{cid}/asset/{asset_type}")
+def delete_channel_asset(cid: str, asset_type: str):
+    """Remove a thumbnail, intro, or outro asset from a channel."""
+    if asset_type not in ("thumbnail", "intro", "outro"):
+        return {"ok": False, "error": "invalid asset type"}
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            key = f"{asset_type}_file"
+            filename = c.pop(key, "")
+            if filename and (ASSETS_DIR / filename).exists():
+                (ASSETS_DIR / filename).unlink()
+    save_channels(chs)
     return {"ok": True}
 
 
@@ -1616,6 +1705,78 @@ def resume():
         S.pause_reason = ""
     S.log(f"generation resumed (was: {reason})")
     return {"ok": True, "previous_reason": reason}
+
+
+class BatchGenerateIn(BaseModel):
+    channel_id: str = ""
+    count: int = 3
+
+
+class BatchTopicsIn(BaseModel):
+    channel_id: str = ""
+    topics: str = ""  # newline-separated topics
+
+
+@app.post("/api/batch-generate")
+def batch_generate(b: BatchGenerateIn = BatchGenerateIn()):
+    """Queue N videos for a channel ahead of schedule."""
+    ch = get_channel(b.channel_id)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    if not ch.get("enabled"):
+        return {"ok": False, "error": "channel is disabled"}
+    count = min(max(1, b.count), 20)
+    daily = max(1, ch.get("daily_video_count", 1))
+    today_key = _today_key(ch["id"])
+    uploaded = daily_counts.get(today_key, 0)
+    pending = _get_pending_for_channel(ch["id"])
+    total = uploaded + pending
+    can_add = max(0, daily - total)
+    if can_add == 0:
+        return {"ok": False, "error": f"daily quota reached ({daily}/{daily}) for today"}
+    actual = min(count, can_add)
+    queued = 0
+    for i in range(actual):
+        if enqueue(ch["id"], f"batch-{i+1}"):
+            queued += 1
+    S.log(f"batch generate: queued {queued} video(s) for '{ch['name']}'")
+    return {"ok": True, "queued": queued, "daily_remaining": can_add}
+
+
+@app.post("/api/batch-topics")
+def batch_topics(b: BatchTopicsIn = BatchTopicsIn()):
+    """Queue videos for custom topics (one per line)."""
+    ch = get_channel(b.channel_id)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    if not ch.get("enabled"):
+        return {"ok": False, "error": "channel is disabled"}
+    # Parse topics from textarea
+    topic_list = [t.strip() for t in b.topics.split("\n") if t.strip()]
+    if not topic_list:
+        return {"ok": False, "error": "no topics provided"}
+    daily = max(1, ch.get("daily_video_count", 1))
+    today_key = _today_key(ch["id"])
+    uploaded = daily_counts.get(today_key, 0)
+    pending = _get_pending_for_channel(ch["id"])
+    total = uploaded + pending
+    can_add = max(0, daily - total)
+    if can_add == 0:
+        return {"ok": False, "error": f"daily quota reached ({daily}/{daily}) for today"}
+    actual_topics = topic_list[:can_add]
+    # Store topics in a batch topics file for the pipeline to consume
+    batch_file = ROOT / f"batch_topics_{ch['id']}.json"
+    existing = load_json(batch_file, [])
+    for topic in actual_topics:
+        existing.append({"topic": topic, "channel_id": ch["id"]})
+    save_json(batch_file, existing)
+    # Enqueue the channel for each topic
+    queued = 0
+    for topic in actual_topics:
+        if enqueue(ch["id"], f"topic:{topic}"):
+            queued += 1
+    S.log(f"batch topics: queued {queued} topic(s) for '{ch['name']}'")
+    return {"ok": True, "queued": queued, "topics": len(actual_topics), "daily_remaining": can_add}
 
 
 @app.get("/api/videos")
