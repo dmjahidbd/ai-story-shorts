@@ -1,0 +1,22 @@
+<!DOCTYPE html>
+<!-- Open in PyCharm: right-click this file > Open In > Browser > Built-in Preview -->
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>AI Story Shorts Studio</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #111; font-family: sans-serif; }
+    iframe { border: 0; width: 100%; height: calc(100% - 28px); display: block; }
+    .bar { height: 28px; line-height: 28px; padding: 0 10px; color: #aaa; font-size: 12px; }
+    .bar a { color: #8cf; margin-left: 12px; }
+  </style>
+</head>
+<body>
+  <div class="bar">Studio panel · http://localhost:8000
+    <a href="#" onclick="document.getElementById('p').src='http://localhost:8000/?'+Date.now();return false;">Reload</a>
+    <a href="http://localhost:8000" target="_blank">Open in system browser</a>
+    — blank? the server isn't running: start it with start_server.sh
+  </div>
+  <iframe id="p" src="http://localhost:8000"></iframe>
+</body>
+</html>

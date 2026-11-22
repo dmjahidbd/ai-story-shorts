@@ -1,0 +1,31 @@
+# --- secrets & per-machine state (never commit) ---
+app/keys.json
+app/token*.json
+app/client_secret*.json
+app/config.json
+app/channels.json
+app/schedule.json
+app/uploads.json
+app/usage.json
+app/state*.json
+app/setup_done.json
+app/pending_uploads.json
+app/progress_*.json
+app/server.env
+vps_login.txt
+*.env
+
+# --- generated / large ---
+app/output/
+app/music/
+app/bin/
+backup_*/
+colab_bundle.zip
+studio.log
+*.log
+__pycache__/
+*.pyc
+.venv/
+venv/
+.idea/
+.DS_Store

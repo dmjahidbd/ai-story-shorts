@@ -1,0 +1,1192 @@
+// session expired / not logged in -> go to the login page
+const _json = (r) => {
+  if (r.status === 401) { location.href = "/login"; return new Promise(() => {}); }
+  return r.json();
+};
+const API = {
+  get: (p) => fetch(p).then(_json),
+  post: (p, body) => fetch(p, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body || {}),
+  }).then(_json),
+  del: (p) => fetch(p, { method: "DELETE" }).then(_json),
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[<>"']/g, (c) =>
+  ({ "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+let ST = null;            // last /api/status
+let logLen = 0;
+let aiTouched = false;
+let channelSig = "";
+let isPaused = false;     // global pause state
+
+function flash(el, text, ms = 6000) {
+  el.textContent = text;
+  if (ms) setTimeout(() => { if (el.textContent === text) el.textContent = ""; }, ms);
+}
+
+function fmtWhen(ts) {
+  if (!ts) return "";
+  const ms = ts * 1000 - Date.now();
+  if (ms <= 0) return "due now";
+  const m = Math.round(ms / 60000);
+  if (m < 60) return `in ~${m} min`;
+  const h = Math.floor(m / 60);
+  if (h < 48) return `in ~${h}h ${m % 60}m`;
+  return `in ~${Math.round(h / 24)} days`;
+}
+function fmtNextRun(iso, ts) {
+  if (!iso) return "";
+  const d = new Date(iso + "Z");
+  const now = new Date();
+  const diff = d - now;
+  const isTomorrow = d.getDate() !== now.getDate() && diff < 86400000;
+  const dateStr = d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  const timeStr = d.toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" });
+  if (diff <= 0) return `⚡ Due now`;
+  if (diff < 3600000) {
+    const m = Math.round(diff / 60000);
+    return `⏱ ${timeStr} (${m} min)`;
+  }
+  if (diff < 86400000) {
+    const h = Math.floor(diff / 3600000);
+    const mm = Math.round((diff % 3600000) / 60000);
+    return `⏱ ${timeStr} (~${h}h ${mm}m)`;
+  }
+  return `📅 ${isTomorrow ? "Tomorrow" : dateStr} at ${timeStr}`;
+}
+function fmtDur(s) {
+  if (!s) return "—";
+  return `${Math.floor(s / 60)}:${String(Math.round(s % 60)).padStart(2, "0")}`;
+}
+function options(map, selected) {
+  return Object.entries(map).map(([v, label]) =>
+    `<option value="${esc(v)}" ${v === selected ? "selected" : ""}>${esc(label)}</option>`).join("");
+}
+function providerLabel(p) { return ST?.providers?.[p]?.label || p; }
+
+/* ============ SCROLLABLE CONTAINER HEIGHT ADJUSTMENT ============ */
+function initScrollHandle(handleId, contentId) {
+  const handle = $(handleId);
+  const content = $(contentId);
+  if (!handle || !content) return;
+  let startY, startH;
+  handle.addEventListener("mousedown", (e) => {
+    startY = e.clientY;
+    startH = content.clientHeight;
+    const onMove = (ev) => {
+      const diff = ev.clientY - startY;
+      content.style.height = Math.max(150, startH + diff) + "px";
+    };
+    const onUp = () => {
+      document.removeEventListener("mousemove", onMove);
+      document.removeEventListener("mouseup", onUp);
+    };
+    document.addEventListener("mousemove", onMove);
+    document.addEventListener("mouseup", onUp);
+    e.preventDefault();
+  });
+}
+initScrollHandle("queueScrollHandle", "queueScrollContent");
+initScrollHandle("videoScrollHandle", "videoScrollContent");
+initScrollHandle("logScrollHandle", "logScrollContent");
+
+/* ============ SETTINGS PANEL ============ */
+$("openSettings").onclick = () => {
+  $("settingsPanel").classList.remove("hidden");
+};
+$("closeSettings").onclick = () => {
+  $("settingsPanel").classList.add("hidden");
+};
+$("settingsPanel").querySelector(".settings-overlay").onclick = () => {
+  $("settingsPanel").classList.add("hidden");
+};
+
+/* ============ GLOBAL RUN / PAUSE ============ */
+$("globalRunBtn").onclick = async () => {
+  if (isPaused) {
+    // Resume
+    const res = await API.post("/api/resume");
+    if (res.ok) {
+      isPaused = false;
+      $("globalRunBtn").classList.add("hidden");
+      $("globalPauseBtn").classList.remove("hidden");
+      $("pauseReason").classList.add("hidden");
+      $("statusPill").textContent = "running";
+      $("statusPill").className = "pill pill-running";
+    } else {
+      flash($("runInfo"), `✗ ${res.error || "Resume failed"}`, 5000);
+    }
+  } else {
+    // Run — generate now for first enabled channel
+    const channels = ST?.channels?.filter(c => c.enabled) || [];
+    if (channels.length === 0) {
+      flash($("runInfo"), "No enabled channels — add one first.", 5000);
+      return;
+    }
+    const res = await API.post("/api/generate", { channel_id: channels[0].id });
+    if (res.ok) {
+      $("globalRunBtn").classList.add("hidden");
+      $("globalPauseBtn").classList.remove("hidden");
+      flash($("runInfo"), res.queued ? "Queued" : "Started");
+    } else {
+      flash($("runInfo"), `✗ ${res.error}`, 5000);
+    }
+  }
+};
+$("globalPauseBtn").onclick = async () => {
+  const res = await API.post("/api/pause");
+  if (res.ok) {
+    isPaused = true;
+    $("globalRunBtn").classList.remove("hidden");
+    $("globalPauseBtn").classList.add("hidden");
+    $("statusPill").textContent = "paused";
+    $("statusPill").className = "pill pill-paused";
+    const reason = res.reason || "Paused by user";
+    $("pauseReason").textContent = `⚠ ${reason}`;
+    $("pauseReason").classList.remove("hidden");
+  }
+};
+
+/* ---------------- wizard ---------------- */
+function wGoto(step) {
+  document.querySelectorAll(".wstep").forEach((el) => el.classList.toggle("hidden", el.dataset.step !== String(step)));
+  document.querySelectorAll("#wizardSteps li").forEach((li, i) => li.classList.toggle("on", i < step));
+  if (step === 3) wRenderChecklist();
+}
+function openWizard() { $("wizard").classList.remove("hidden"); wGoto(1); wRefresh(); }
+async function closeWizard() {
+  await API.post("/api/setup_done");
+  $("wizard").classList.add("hidden");
+  refreshAll();
+}
+async function wRefresh() {
+  const s = await API.get("/api/status");
+  renderKeyList($("wKeyList"), s.keys.filter((k) => s.script_providers.includes(k.provider)));
+  const conn = s.channels.filter((c) => c.connected).map((c) => c.name);
+  if (conn.length) $("wYtMsg").textContent = `✓ Connected: ${conn.join(", ")}`;
+  if (s.youtube_secret) $("wSecretMsg").textContent = "✓ client_secret.json is uploaded";
+}
+async function wRenderChecklist() {
+  const s = await API.get("/api/setup");
+  const items = [
+    ["AI key for script writing", s.gemini, "required to make videos"],
+    ["YouTube channel connected", s.youtube, "optional — otherwise videos stay on your Mac"],
+  ];
+  $("wChecklist").innerHTML = items.map(([label, ok, note]) =>
+    `<li class="${ok ? "ok" : "bad"}">${ok ? "✓" : "○"} ${label} <span class="muted small">— ${note}</span></li>`).join("");
+}
+$("openWizard").onclick = openWizard;
+$("wClose").onclick = closeWizard;
+$("wFinish").onclick = closeWizard;
+document.querySelectorAll("[data-goto]").forEach((b) => { b.onclick = () => wGoto(parseInt(b.dataset.goto, 10)); });
+
+$("wTestKey").onclick = async () => {
+  const key = $("wKey").value.trim();
+  if (!key) return;
+  $("wKeyMsg").textContent = "Testing key… (can take up to a minute)";
+  const res = await API.post("/api/keys", { key, provider: $("wKeyProvider").value, label: "", test: true });
+  $("wKeyMsg").textContent = res.ok ? "✓ Key works and was saved." : `✗ ${res.error || "Test failed"}`;
+  if (res.ok) { $("wKey").value = ""; wRefresh(); }
+};
+$("wKey").addEventListener("keydown", (e) => { if (e.key === "Enter") $("wTestKey").click(); });
+
+async function uploadSecret(fileInput, msgEl) {
+  const f = fileInput.files[0];
+  if (!f) { msgEl.textContent = "Pick the downloaded JSON file first."; return false; }
+  const res = await API.post("/api/youtube/secret", { content: await f.text() });
+  msgEl.textContent = res.ok ? "✓ client_secret.json saved" : `✗ ${res.error}`;
+  return res.ok;
+}
+$("wUploadSecret").onclick = () => uploadSecret($("wSecret"), $("wSecretMsg"));
+$("wConnectYt").onclick = async () => {
+  const name = $("wChannelName").value.trim() || "My channel";
+  const pop = window.open("", "_blank", "width=520,height=680");
+  if (!pop) { $("wYtMsg").textContent = "Popup blocked — allow popups and try again."; return; }
+  const res = await API.post("/api/channels", { name, youtube: true });
+  if (!res.ok) { pop.close(); $("wYtMsg").textContent = `✗ ${res.error}`; return; }
+  $("wChannelName").value = "";
+  pop.location.href = res.auth_url;
+  pop.focus();
+  oauthDialog(res.id, res, $("wYtMsg"), pop);
+};
+
+// YouTube sign-in in a popup window
+let _popupCounter = 0;
+function openPopup(url) {
+  _popupCounter++;
+  const w = 520, h = 680;
+  const left = Math.max(0, Math.round((screen.width - w) / 2));
+  const top = Math.max(0, Math.round((screen.height - h) / 2));
+  const name = "ytSignIn" + _popupCounter;
+  const pop = window.open(url, name, `popup=yes,width=${w},height=${h},left=${left},top=${top},menubar=no,toolbar=no,location=no`);
+  if (pop) pop.focus();
+  return pop;
+}
+
+function closeOAuthDialog() { document.getElementById("oauthModal")?.remove(); }
+
+function oauthDialog(cid, res, msgEl, pop) {
+  closeOAuthDialog();
+  const auto = res.mode === "auto";
+  const m = document.createElement("div");
+  m.id = "oauthModal";
+  m.className = "modal-backdrop";
+  m.innerHTML = `
+    <div class="modal" role="dialog" aria-modal="true" aria-label="Sign in to YouTube">
+      <div class="modal-head"><h3>Sign in to YouTube</h3><button class="btn btn-small modal-x" title="Close">✕</button></div>
+      ${auto ? `
+        <p>A Google window opened. Choose the account that owns the channel and press <strong>Allow</strong>.</p>
+        <p class="hint">After you allow, the window will close automatically and this page will update.</p>
+        <div class="spinner-row"><span class="spinner"></span> <span class="oauth-wait-text">Waiting for Google…</span></div>` : `
+        <ol class="oauth-steps">
+          <li>In the Google window, choose the account that owns the channel and press <strong>Allow</strong>.</li>
+          <li>The window then shows <em>"localhost refused to connect"</em> — that's expected.
+              Copy the <strong>whole address</strong> from its address bar.</li>
+          <li>Paste it here:</li>
+        </ol>
+        <div class="row"><input class="oauth-url" type="text" placeholder="http://localhost:8799/?state=...&code=...">
+          <button class="btn btn-primary oauth-go">Finish</button></div>
+        <p class="hint small">Want it automatic? Upload a Google <em>Web application</em> OAuth client
+          (redirect URI <span class="mono">${esc(res.callback || "")}</span>) in Setup guide → YouTube.</p>`}
+      <p class="oauth-err hint"></p>
+      <p class="hint small">No window? <a class="reopen" href="${esc(res.auth_url)}">Open Google sign-in again</a></p>
+    </div>`;
+  document.body.appendChild(m);
+  const err = m.querySelector(".oauth-err");
+  const waitText = m.querySelector(".oauth-wait-text");
+  m.querySelector(".modal-x").onclick = closeOAuthDialog;
+  m.querySelector(".reopen").onclick = (e) => {
+    e.preventDefault();
+    if (pop && !pop.closed) { pop.focus(); }
+    else openPopup(res.auth_url);
+  };
+  const done = (name) => {
+    closeOAuthDialog();
+    msgEl.textContent = `✓ ${name || "Channel"} connected to YouTube`;
+    channelSig = ""; refreshAll();
+  };
+  if (auto) {
+    let pollCount = 0;
+    const pollInterval = 1000;
+    const maxPolls = 120;
+    const pollTimer = setInterval(async () => {
+      pollCount++;
+      if (pollCount > maxPolls) {
+        clearInterval(pollTimer);
+        err.textContent = "Timed out waiting for sign-in. Try again.";
+        return;
+      }
+      if (waitText) {
+        const secs = pollCount * (pollInterval / 1000);
+        waitText.textContent = `Waiting for Google… (${secs}s)`;
+      }
+      try {
+        const s = await API.get("/api/channels");
+        const ch = s.channels.find((c) => c.id === cid);
+        if (ch && ch.connected) {
+          clearInterval(pollTimer);
+          done(ch.name);
+        }
+      } catch (e) { /* ignore */ }
+    }, pollInterval);
+
+    const onMsg = (ev) => {
+      if (ev.data && ev.data.type === "yt-signin") {
+        window.removeEventListener("message", onMsg);
+        clearInterval(pollTimer);
+        if (ev.data.ok) done(ev.data.channel);
+        else err.textContent = `✗ ${ev.data.error}`;
+      }
+    };
+    window.addEventListener("message", onMsg);
+
+    const onStorage = (ev) => {
+      if (ev.key === "yt_oauth_callback") {
+        try {
+          const data = JSON.parse(ev.newValue);
+          if (data && data.type === "yt-signin") {
+            window.removeEventListener("storage", onStorage);
+            clearInterval(pollTimer);
+            if (data.ok) done(data.channel);
+            else err.textContent = `✗ ${data.error}`;
+          }
+        } catch(e) {}
+      }
+    };
+    window.addEventListener("storage", onStorage);
+
+    if (pop) {
+      const checkClosed = setInterval(() => {
+        if (pop && pop.closed) {
+          clearInterval(checkClosed);
+          if (waitText) waitText.textContent = "Window closed — checking connection…";
+        }
+      }, 500);
+      setTimeout(() => clearInterval(checkClosed), 30000);
+    }
+    return;
+  }
+  const input = m.querySelector(".oauth-url");
+  const go = m.querySelector(".oauth-go");
+  setTimeout(() => input.focus(), 50);
+  input.addEventListener("keydown", (e) => { if (e.key === "Enter") go.click(); });
+  go.onclick = async () => {
+    const url = input.value.trim();
+    if (!url) { err.textContent = "Paste the address first."; return; }
+    go.disabled = true; err.textContent = "Connecting…";
+    const r = await API.post(`/api/channels/${cid}/oauth`, { url });
+    go.disabled = false;
+    if (r.ok) done(r.channel); else err.textContent = `✗ ${r.error}`;
+  };
+}
+
+function startSignIn(cid, res, msgEl) {
+  if (!res.ok) { msgEl.textContent = `✗ ${res.error}`; return; }
+  const pop = window.open("", "_blank", "width=520,height=680");
+  if (!pop) {
+    msgEl.textContent = "Popup blocked — allow popups and try again.";
+    return;
+  }
+  pop.location.href = res.auth_url;
+  pop.focus();
+  oauthDialog(cid, res, msgEl, pop);
+}
+
+/* ---------------- keys ---------------- */
+function renderKeyList(ul, keys) {
+  ul.innerHTML = keys.length ? "" : "<li class='empty'>No keys yet.</li>";
+  keys.forEach((k) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span><span class="tag">${esc(providerLabel(k.provider))}</span> <strong>${esc(k.label)}</strong> <span class="mono">${esc(k.masked)}</span></span>`;
+    const del = document.createElement("button");
+    del.className = "key-del"; del.textContent = "✕"; del.title = "Remove key";
+    del.onclick = async () => {
+      if (!confirm(`Remove key "${k.label}"?`)) return;
+      await API.del(`/api/keys/${k.id}`); refreshAll(); wRefresh();
+    };
+    li.appendChild(del);
+    ul.appendChild(li);
+  });
+}
+$("addKey").onclick = async () => {
+  const key = $("newKey").value.trim();
+  if (!key) return;
+  $("addKey").disabled = true;
+  $("keyMsg").textContent = "Testing key…";
+  try {
+    const res = await API.post("/api/keys", {
+      key, label: $("newKeyLabel").value.trim(), provider: $("newKeyProvider").value, test: true,
+    });
+    flash($("keyMsg"), res.ok ? "✓ Key works and was added." : `✗ ${res.error || "Failed"}`, 10000);
+    if (res.ok) { $("newKey").value = ""; $("newKeyLabel").value = ""; }
+    refreshAll();
+  } finally { $("addKey").disabled = false; }
+};
+$("newKey").addEventListener("keydown", (e) => { if (e.key === "Enter") $("addKey").click(); });
+$("newKeyProvider").onchange = () => {
+  const p = ST?.providers?.[$("newKeyProvider").value];
+  if (p) $("keyMsg").innerHTML = `Get a key: <a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a>`;
+};
+
+/* ---------------- AI settings ---------------- */
+["scriptProvider", "scriptFallback", "imageProvider", "mGemini", "mOpenai", "mAnthropic",
+  "iPollinations", "iGemini", "iOpenai", "renderBackend", "remoteUrl", "remoteToken", "musicMode", "musicVolume"].forEach((id) => {
+  $(id)?.addEventListener("input", () => { aiTouched = true; });
+  $(id)?.addEventListener("change", () => { aiTouched = true; });
+});
+["mOpenrouter"].forEach((id) => {
+  $(id)?.addEventListener("input", () => { aiTouched = true; });
+  $(id)?.addEventListener("change", () => { aiTouched = true; });
+});
+function renderAi(s) {
+  const lf = s.local_ffmpeg;
+  const avail = s.render_available.length ? s.render_available.join(" → ") : "none!";
+  $("renderInfo").innerHTML = (lf.captions
+    ? "✓ This computer's ffmpeg can render captions."
+    : "⚠ This computer's ffmpeg can't render captions yet (install <span class='mono'>ffmpeg-full</span>).") +
+    ` Will use: <strong>${esc(avail)}</strong>` +
+    (s.render_available.length ? "" : " — add a Rendi key or a server below.");
+  renderMusic(s.music_tracks);
+  if (aiTouched) return;
+  $("musicMode").innerHTML = options(s.music_modes, s.settings.music_mode);
+  $("musicVolume").value = Math.round((s.settings.music_volume ?? 0.18) * 100);
+  $("renderBackend").innerHTML = options(s.render_backends, s.settings.render_backend);
+  $("remoteUrl").value = s.settings.remote_render_url || "";
+  $("remoteToken").placeholder = s.settings.remote_render_token_set
+    ? "token saved — leave empty to keep it" : "token from the server's .env";
+  const scriptNames = Object.fromEntries(s.script_providers.map((p) => {
+    const n = s.keys.filter((k) => k.provider === p).length;
+    return [p, `${providerLabel(p)} — ${n ? n + " key(s)" : (s.keyless.includes(p) ? "free, no key needed" : "no key yet")}`];
+  }));
+  $("scriptProvider").innerHTML = options(scriptNames, s.settings.script_provider);
+  $("scriptFallback").checked = s.settings.script_fallback;
+  $("imageProvider").innerHTML = options(s.image_providers, s.settings.image_provider);
+  const sm = s.settings.script_models, im = s.settings.image_models;
+  $("mGemini").value = sm.gemini || ""; $("mOpenai").value = sm.openai || ""; $("mAnthropic").value = sm.anthropic || "";
+  $("mOpenrouter").value = sm.openrouter || "";
+  $("iPollinations").value = im.pollinations || ""; $("iGemini").value = im.gemini || ""; $("iOpenai").value = im.openai || "";
+}
+$("saveAi").onclick = async () => {
+  const res = await API.post("/api/settings", {
+    script_provider: $("scriptProvider").value,
+    script_fallback: $("scriptFallback").checked,
+    script_models: { gemini: $("mGemini").value, openai: $("mOpenai").value, anthropic: $("mAnthropic").value, openrouter: $("mOpenrouter").value },
+    image_provider: $("imageProvider").value,
+    image_models: { pollinations: $("iPollinations").value, gemini: $("iGemini").value, openai: $("iOpenai").value },
+    render_backend: $("renderBackend").value,
+    remote_render_url: $("remoteUrl").value,
+    remote_render_token: $("remoteToken").value,
+    music_mode: $("musicMode").value,
+    music_volume: (parseInt($("musicVolume").value, 10) || 0) / 100,
+  });
+  $("remoteToken").value = "";
+  flash($("aiMsg"), res.ok ? "✓ Saved" : `✗ ${res.error}`);
+  aiTouched = false;
+  refreshStatus();
+};
+
+$("testRemote").onclick = async () => {
+  $("aiMsg").textContent = "Testing server… (save settings first if you changed the URL)";
+  const res = await API.post("/api/render/test");
+  flash($("aiMsg"), res.ok ? "✓ Server reachable and its ffmpeg can render captions" : `✗ ${res.error}`, 10000);
+};
+
+/* ---------------- channels ---------------- */
+function channelStatusText(ch) {
+  const parts = [];
+  if (ch.youtube) parts.push(ch.connected ? "✓ YouTube connected" : "⚠ not signed in");
+  else parts.push("saves locally only");
+  if (ch.running) parts.push("● generating now");
+  else if (ch.queued) parts.push("queued — generating next");
+  else if (ch.enabled) {
+    const uploaded = ch.today_count || 0;
+    const pending = ch.pending_count || 0;
+    const daily = ch.daily_quota || 1;
+    const quota = `${uploaded}/${daily}`;
+    const pendingBadge = pending > 0 ? ` · 📦 ${pending} ready` : "";
+    const nextInfo = fmtNextRun(ch.next_run_iso, ch.next_run);
+    parts.push(`${nextInfo || "generating..."} · today: ${quota}${pendingBadge}`);
+  }
+  else parts.push("paused — change niche and enable to start");
+  return parts.join(" · ");
+}
+
+function renderChannels(s) {
+  const sig = JSON.stringify(s.channels.map((c) => [c.id, c.connected, c.youtube, c.client_secret_file]));
+  const box = $("channelCards");
+  if (sig === channelSig) {
+    s.channels.forEach((ch) => {
+      const el = box.querySelector(`[data-cid="${ch.id}"] .ch-status`);
+      if (el) el.textContent = channelStatusText(ch);
+    });
+    return;
+  }
+  channelSig = sig;
+  box.innerHTML = s.channels.length ? "" : "<p class='hint'>No channels yet — add one below.</p>";
+  const dailyOpts = s.daily_video_options || {};
+  const scriptOpts = { "": "Use global setting", ...Object.fromEntries(s.script_providers.map((p) => [p, providerLabel(p)])) };
+  const imageOpts = { "": "Use global setting", ...s.image_providers };
+  s.channels.forEach((ch) => {
+    const card = document.createElement("div");
+    card.className = "ch-card";
+    card.dataset.cid = ch.id;
+    const nicheOptsSelected = options(s.niches, ch.niche || "mixed");
+    card.innerHTML = `
+      <div class="ch-head">
+        <input class="ch-name" type="text" value="${esc(ch.name)}" aria-label="Channel name">
+        <label class="switch"><input type="checkbox" class="ch-enabled" ${ch.enabled ? "checked" : ""}> Auto-schedule</label>
+      </div>
+      <p class="ch-status hint">${esc(channelStatusText(ch))}</p>
+      <div class="ch-grid">
+        <div class="field"><label>Niche</label>
+          <select class="ch-niche">${nicheOptsSelected}</select>
+          <p class="hint small">One niche per channel. Duplicate this channel to use a different niche.</p>
+        </div>
+        <div class="field"><label>Language</label><select class="ch-language">${options(s.languages, ch.language)}</select></div>
+        <div class="field"><label>Videos per day</label><select class="ch-daily">${options(dailyOpts, String(ch.daily_video_count || 1))}</select></div>
+        <div class="field"><label>Video length</label><select class="ch-length">${options(s.length_options, ch.length || "long")}</select></div>
+        <div class="field ${ch.youtube ? "" : "hidden"}"><label>YouTube visibility</label>
+          <select class="ch-privacy">${options({ public: "Public", unlisted: "Unlisted", private: "Private" }, ch.privacy)}</select></div>
+      </div>
+      <div class="field ch-custom ${(ch.niche || "mixed") === "custom" ? "" : "hidden"}">
+        <label>Describe your custom niche</label>
+        <input class="ch-custom-niche" type="text" value="${esc(ch.custom_niche)}" placeholder="e.g. space facts and astronomy mysteries for teens">
+      </div>
+      <details class="adv"><summary>Advanced</summary>
+        <div class="ch-grid">
+          <div class="field"><label>Script provider</label><select class="ch-script">${options(scriptOpts, ch.script_provider || "")}</select></div>
+          <div class="field"><label>Image provider</label><select class="ch-image">${options(imageOpts, ch.image_provider || "")}</select></div>
+        </div>
+        <label class="check ${ch.youtube ? "" : "hidden"}"><input type="checkbox" class="ch-kids" ${ch.made_for_kids ? "checked" : ""}>
+          Made for kids (required by YouTube if your audience is children)</label>
+        <div class="field ${ch.youtube ? "" : "hidden"}" style="margin-top:8px">
+          <label>OAuth client_secret.json (for this channel)</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-secret-input" accept=".json" style="flex:1">
+            <button class="btn ch-secret-upload">Upload</button>
+            <button class="btn btn-danger ch-secret-del ${ch.client_secret_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-secret-status hint small">${ch.client_secret_file ? "✓ JSON uploaded" : "Using global JSON"}</span>
+          </div>
+          <p class="hint small">Upload a separate Google OAuth client_secret.json for this channel.</p>
+        </div>
+      </details>
+      <div class="ch-actions">
+        <button class="btn btn-primary ch-save">Save</button>
+        <button class="btn ch-gen">Generate now</button>
+        <button class="btn ch-dup" title="Duplicate this channel with same settings, then change niche">⧉ Duplicate</button>
+        <button class="btn ch-connect">${ch.youtube ? (ch.connected ? "Re-sign in" : "Sign in to YouTube") : "Connect YouTube"}</button>
+        <button class="btn btn-danger ch-del">Delete</button>
+      </div>
+      <p class="ch-msg hint"></p>`;
+    const q = (sel) => card.querySelector(sel);
+    const msg = q(".ch-msg");
+    q(".ch-niche").onchange = () => {
+      q(".ch-custom").classList.toggle("hidden", q(".ch-niche").value !== "custom");
+    };
+    q(".ch-save").onclick = async () => {
+      const niche = q(".ch-niche").value;
+      const res = await API.post(`/api/channels/${ch.id}`, {
+        name: q(".ch-name").value, enabled: q(".ch-enabled").checked,
+        niche: niche,
+        custom_niche: q(".ch-custom-niche").value,
+        language: q(".ch-language").value,
+        privacy: q(".ch-privacy").value,
+        made_for_kids: q(".ch-kids").checked,
+        script_provider: q(".ch-script").value,
+        image_provider: q(".ch-image").value,
+        length: q(".ch-length").value,
+        daily_video_count: parseInt(q(".ch-daily").value, 10) || 1,
+      });
+      flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
+      channelSig = ""; refreshStatus();
+    };
+    q(".ch-gen").onclick = async () => {
+      const res = await API.post("/api/generate", { channel_id: ch.id });
+      flash(msg, res.ok ? (res.queued ? "Queued — starts after the current video." : "Started — watch the log.") : `✗ ${res.error}`);
+      refreshStatus();
+    };
+    q(".ch-dup").onclick = async () => {
+      const res = await API.post(`/api/channels/${ch.id}/duplicate`);
+      flash(msg, res.ok ? `✓ Duplicated as "${res.name}" — change niche and enable` : `✗ ${res.error}`);
+      channelSig = ""; refreshAll();
+    };
+    q(".ch-connect").onclick = async () => {
+      const pop = window.open("", "_blank", "width=520,height=680");
+      if (!pop) {
+        flash(msg, "Popup blocked — please allow popups for this site and try again.");
+        return;
+      }
+      const res = await API.post(`/api/channels/${ch.id}/connect`);
+      if (!res.ok) { pop.close(); flash(msg, `✗ ${res.error}`); return; }
+      pop.location.href = res.auth_url;
+      pop.focus();
+      oauthDialog(ch.id, res, msg, pop);
+    };
+    q(".ch-del").onclick = async () => {
+      if (!confirm(`Delete channel "${ch.name}"? Its videos stay in app/output.`)) return;
+      await API.del(`/api/channels/${ch.id}`);
+      channelSig = ""; refreshAll();
+    };
+    const secretInput = q(".ch-secret-input");
+    const secretUpload = q(".ch-secret-upload");
+    const secretDel = q(".ch-secret-del");
+    const secretStatus = q(".ch-secret-status");
+    if (secretUpload) {
+      secretUpload.onclick = async () => {
+        const f = secretInput.files[0];
+        if (!f) { flash(msg, "Pick a client_secret.json file first."); return; }
+        secretUpload.disabled = true;
+        const res = await API.post(`/api/channels/${ch.id}/client-secret`, { content: await f.text() });
+        secretUpload.disabled = false;
+        if (res.ok) {
+          secretDel.classList.remove("hidden");
+          secretStatus.textContent = "✓ JSON uploaded";
+          flash(msg, "✓ client_secret.json saved for this channel");
+        } else flash(msg, `✗ ${res.error}`);
+      };
+    }
+    if (secretDel) {
+      secretDel.onclick = async () => {
+        if (!confirm("Remove the JSON file for this channel? It will use the global JSON again.")) return;
+        const res = await API.del(`/api/channels/${ch.id}/client-secret`);
+        if (res.ok) {
+          secretDel.classList.add("hidden");
+          secretStatus.textContent = "Using global JSON";
+          flash(msg, "✓ JSON removed — using global setting");
+        } else flash(msg, `✗ ${res.error}`);
+      };
+    }
+    box.appendChild(card);
+  });
+}
+
+$("addChannel").onclick = async () => {
+  const name = $("newChannelName").value.trim();
+  if (!name) { flash($("channelMsg"), "Type a channel name first."); return; }
+  const youtube = $("newChannelType").value === "yt";
+  const pop = youtube ? window.open("", "_blank", "width=520,height=680") : null;
+  if (youtube && !pop) { flash($("channelMsg"), "Popup blocked — allow popups and try again."); return; }
+  const res = await API.post("/api/channels", { name, youtube });
+  if (!res.ok) { if (pop) pop.close(); flash($("channelMsg"), `✗ ${res.error}`, 10000); return; }
+  $("newChannelName").value = "";
+  channelSig = "";
+  if (youtube) {
+    pop.location.href = res.auth_url;
+    pop.focus();
+    oauthDialog(res.id, res, $("channelMsg"), pop);
+  } else flash($("channelMsg"), "✓ Channel added — set its niche and schedule above.");
+  refreshAll();
+};
+
+/* ============ DAILY QUOTA SUMMARY ============ */
+function renderQuotaSummary(s) {
+  const rows = $("quotaRows");
+  const empty = $("quotaEmpty");
+  rows.innerHTML = "";
+  const channels = s?.channels || [];
+  if (channels.length === 0) {
+    empty.classList.remove("hidden");
+    return;
+  }
+  empty.classList.add("hidden");
+  channels.forEach(ch => {
+    if (!ch.enabled) return;
+    const daily = ch.daily_video_count || 1;
+    const done = ch.today_count || 0;
+    const pending = ch.pending_count || 0;
+    const generating = ch.running ? 1 : 0;
+    const total = done + pending + generating;
+    const pct = Math.min(100, Math.round((done / daily) * 100));
+    const barClass = pct >= 100 ? "full" : pct >= 75 ? "warn" : "";
+    // Next upload countdown
+    let nextUploadHtml = "—";
+    if (ch.next_run) {
+      const ts = ch.next_run;
+      nextUploadHtml = `<span class="countdown-timer" data-ts="${ts}">calculating...</span>`;
+    }
+    const genBadge = generating ? '<span class="tag-generating">●</span>' : '';
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td>${esc(ch.name)}</td>
+      <td>${daily}/day</td>
+      <td>${done}</td>
+      <td>${pending > 0 ? '<span class="tag-ready">📦 ' + pending + '</span>' : '0'}</td>
+      <td>${genBadge}</td>
+      <td><div class="quota-bar"><div class="quota-bar-fill ${barClass}" style="width:${pct}%"></div></div> ${pct}%</td>
+      <td>${nextUploadHtml}</td>
+    `;
+    rows.appendChild(tr);
+  });
+  // Update countdown timers
+  updateCountdowns();
+}
+
+function updateCountdowns() {
+  document.querySelectorAll('.countdown-timer[data-ts]').forEach(el => {
+    const ts = parseFloat(el.dataset.ts);
+    const ms = ts * 1000 - Date.now();
+    if (ms <= 0) {
+      el.textContent = "⚡ Due now";
+      el.style.color = "var(--green)";
+    } else {
+      const totalSec = Math.round(ms / 1000);
+      const h = Math.floor(totalSec / 3600);
+      const m = Math.floor((totalSec % 3600) / 60);
+      const s = totalSec % 60;
+      el.textContent = `${String(h).padStart(2,'0')}:${String(m).padStart(2,'0')}:${String(s).padStart(2,'0')}`;
+      el.style.color = "var(--gold)";
+    }
+  });
+}
+// Update countdowns every second
+setInterval(updateCountdowns, 1000);
+
+/* ============ STEP-BY-STEP PROGRESS ============ */
+const PROGRESS_STEPS = [
+  { key: "topic", label: "Topic" },
+  { key: "script", label: "Script" },
+  { key: "voiceover", label: "Voiceover" },
+  { key: "images", label: "Images" },
+  { key: "video", label: "Video" },
+  { key: "metadata", label: "Metadata" }
+];
+
+function buildProgressHtml(progress, status) {
+  // If progress is a number (old format), show percentage bar
+  if (typeof progress === "number") {
+    const pct = Math.min(100, Math.round(progress));
+    return `<div class="progress-bar"><div class="progress-bar-fill" style="width:${pct}%"></div></div>
+      <span class="muted small">${pct}%</span>`;
+  }
+  // If progress is an object with step info, show step-by-step
+  if (progress && typeof progress === "object") {
+    const currentStage = progress.stage || "";
+    const detail = progress.detail || "";
+    const totalScenes = progress.total_scenes || 0;
+    const doneScenes = progress.done_scenes || 0;
+    const stageIdx = PROGRESS_STEPS.findIndex(s => s.key === currentStage);
+    let html = '<div class="step-progress">';
+    PROGRESS_STEPS.forEach((step, i) => {
+      let cls = "step-item";
+      let icon = "○";
+      if (i < stageIdx || (step.key === "done" && currentStage === "done")) {
+        cls += " step-done";
+        icon = "✓";
+      } else if (i === stageIdx) {
+        cls += " step-active";
+        icon = "●";
+      } else {
+        icon = "○";
+      }
+      let sub = "";
+      if (i === stageIdx && totalScenes > 0) {
+        sub = ` <span class="muted small">(${doneScenes}/${totalScenes})</span>`;
+      }
+      html += `<span class="${cls}">${icon} ${step.label}${sub}</span>`;
+    });
+    html += '</div>';
+    if (detail) {
+      html += `<div class="muted small step-detail">${esc(detail)}</div>`;
+    }
+    return html;
+  }
+  // Default: no progress info
+  return '<span class="muted small">—</span>';
+}
+
+/* ============ QUEUE TABLE ============ */
+function renderQueue(s) {
+  const rows = $("queueRows");
+  const empty = $("queueEmpty");
+  const countEl = $("queueCount");
+  rows.innerHTML = "";
+
+  // Build queue items from status
+  const items = [];
+
+  // Currently generating
+  if (s.running) {
+    const ch = s.channels?.find(c => c.id === s.running_channel_id);
+    const etaSec = s.running_eta || 0;
+    const etaDisplay = etaSec > 0 ? `<span class="countdown-timer" data-ts="${(Date.now()/1000 + etaSec).toFixed(1)}">calculating...</span>` : "Estimating…";
+    const prog = s.running_progress || null;
+    items.push({
+      channel: ch?.name || s.running_channel || "Unknown",
+      status: "generating",
+      statusLabel: "● Generating",
+      estimated: etaDisplay,
+      progress: prog,
+      action: "cancel"
+    });
+  }
+
+  // Queued items
+  if (s.queue && s.queue.length > 0) {
+    s.queue.forEach((q, i) => {
+      const ch = s.channels?.find(c => c.id === q.channel_id);
+      items.push({
+        channel: ch?.name || q.channel_id || "Unknown",
+        status: "queued",
+        statusLabel: i === 0 ? "⏩ Next in queue" : `#${i + 1} in queue`,
+        estimated: "~10-20 min",
+        progress: 0,
+        action: "remove"
+      });
+    });
+  }
+
+  // Pending uploads (ready to upload)
+  if (s.pending_uploads && s.pending_uploads > 0) {
+    // Find the earliest next_run timestamp from channels
+    let earliestTs = 0;
+    s.channels?.forEach(ch => {
+      if (ch.next_run && ch.next_run > Date.now()/1000) {
+        if (!earliestTs || ch.next_run < earliestTs) earliestTs = ch.next_run;
+      }
+    });
+    const etaDisplay = earliestTs > 0 ? `<span class="countdown-timer" data-ts="${earliestTs.toFixed(1)}">calculating...</span>` : "Next upload slot";
+    items.push({
+      channel: "—",
+      status: "ready",
+      statusLabel: `📦 ${s.pending_uploads} waiting to upload`,
+      estimated: etaDisplay,
+      progress: 100,
+      action: "upload-now"
+    });
+  }
+  // Update countdowns after rendering
+  setTimeout(updateCountdowns, 50);
+
+  const total = items.length;
+  countEl.textContent = total > 0 ? `(${total})` : "";
+
+  if (total === 0) {
+    empty.classList.remove("hidden");
+    return;
+  }
+  empty.classList.add("hidden");
+
+  items.forEach((item) => {
+    const tr = document.createElement("tr");
+    let actionHtml;
+    if (item.action === "cancel") {
+      actionHtml = `<button class="btn btn-small btn-danger queue-cancel">Cancel</button>`;
+    } else if (item.action === "remove") {
+      actionHtml = `<button class="btn btn-small queue-remove">Remove</button>`;
+    } else if (item.action === "upload-now") {
+      actionHtml = `<button class="btn btn-small btn-primary queue-upload">Upload now</button>`;
+    } else {
+      actionHtml = "—";
+    }
+    // Build step-by-step progress HTML
+    const progressHtml = buildProgressHtml(item.progress, item.status);
+    tr.innerHTML = `
+      <td>${esc(item.channel)}</td>
+      <td><span class="tag-${item.status}">${item.statusLabel}</span></td>
+      <td class="muted small">${item.estimated}</td>
+      <td>${progressHtml}</td>
+      <td>${actionHtml}</td>
+    `;
+    const cancelBtn = tr.querySelector(".queue-cancel");
+    if (cancelBtn) {
+      cancelBtn.onclick = async () => {
+        const res = await API.post("/api/cancel");
+        flash($("runInfo"), res.cancelled ? "Cancelled." : "Nothing was running.");
+        refreshStatus();
+      };
+    }
+    const uploadBtn = tr.querySelector(".queue-upload");
+    if (uploadBtn) {
+      uploadBtn.onclick = async () => {
+        uploadBtn.disabled = true;
+        uploadBtn.textContent = "Uploading…";
+        const res = await API.post("/api/upload");
+        uploadBtn.disabled = false;
+        flash($("runInfo"), `Uploaded ${res.uploaded || 0} video(s)`);
+        refreshAll();
+      };
+    }
+    rows.appendChild(tr);
+  });
+}
+
+/* ============ RUN / STATUS ============ */
+async function refreshStatus() {
+  try {
+    const s = await API.get("/api/status");
+    ST = s;
+    const hasRunning = s.running;
+    const hasQueue = s.queue && s.queue.length > 0;
+    const hasPending = s.pending_uploads > 0;
+
+    // Status pill
+    if (isPaused) {
+      $("statusPill").textContent = "paused";
+      $("statusPill").className = "pill pill-paused";
+    } else if (hasRunning) {
+      $("statusPill").textContent = "running";
+      $("statusPill").className = "pill pill-running";
+    } else {
+      $("statusPill").textContent = "idle";
+      $("statusPill").className = "pill pill-idle";
+    }
+
+    // Run/Pause buttons
+    if (isPaused) {
+      $("globalRunBtn").classList.remove("hidden");
+      $("globalPauseBtn").classList.add("hidden");
+    } else if (hasRunning || hasQueue) {
+      $("globalRunBtn").classList.add("hidden");
+      $("globalPauseBtn").classList.remove("hidden");
+    } else {
+      $("globalRunBtn").classList.remove("hidden");
+      $("globalPauseBtn").classList.add("hidden");
+    }
+
+    // Run info text
+    const pendingInfo = hasPending ? ` · 📦 ${s.pending_uploads} video${s.pending_uploads > 1 ? 's' : ''} ready to upload` : '';
+    if (hasRunning) {
+      $("runInfo").textContent = `generating for ${s.running_channel}${hasQueue ? ` · ${s.queue.length} queued` : ""}${pendingInfo}`;
+    } else if (hasPending) {
+      $("runInfo").textContent = `📦 ${s.pending_uploads} video${s.pending_uploads > 1 ? 's' : ''} ready to upload`;
+    } else {
+      $("runInfo").textContent = "";
+    }
+
+    // Alert on failure
+    if (s.last_outcome && s.last_outcome.startsWith("failed")) {
+      $("alert").classList.remove("hidden");
+      $("alert").textContent = `⚠ Last run had a problem: ${s.last_outcome} — details in the Studio log.`;
+    } else {
+      $("alert").classList.add("hidden");
+    }
+
+    // Channel select in settings
+    const sel = $("runChannel"), cur = sel.value;
+    sel.innerHTML = (s.channels || []).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+    if (s.channels.some((c) => c.id === cur)) sel.value = cur;
+
+    // Key provider select
+    const kp = $("newKeyProvider"), kcur = kp.value;
+    kp.innerHTML = Object.entries(s.providers || {}).map(([p, m]) =>
+      `<option value="${p}">${esc(m.label)} — for ${m.uses.join(" & ")}</option>`).join("");
+    if (kcur) kp.value = kcur;
+
+    renderKeyList($("keyList"), s.keys || []);
+    renderAi(s);
+    renderChannels(s);
+    renderQuotaSummary(s);
+    renderQueue(s);
+    renderDrive(s);
+  } catch (e) {
+    $("statusPill").textContent = "offline";
+  }
+}
+
+async function refreshUsage() {
+  try {
+    const u = await API.get("/api/usage");
+    $("uApi").textContent = u.api.requests_today;
+    $("uApiSub").textContent = `${u.api.errors_today} errors · ${u.api.keys_total} key(s)`;
+    $("uYt").textContent = u.youtube.uploads_today;
+    const rows = $("uKeyRows");
+    rows.innerHTML = "";
+    Object.entries(u.api.per_key || {}).forEach(([k, d]) => {
+      const li = document.createElement("li");
+      li.innerHTML = `<span>${esc(k)}: <strong>${d.requests}</strong> requests` +
+        (d.errors ? ` <span class="bad-text">${d.errors} errors</span>` : " ✓") +
+        (d.last_error ? `<span class="muted small"> — ${esc(d.last_error)}</span>` : "") + "</span>";
+      rows.appendChild(li);
+    });
+  } catch (e) { /* ignore */ }
+}
+
+async function refreshVideos() {
+  try {
+    const v = await API.get("/api/videos");
+    $("uVideos").textContent = v.videos.length;
+    const rows = $("videoRows");
+    rows.innerHTML = "";
+    $("videoCount").textContent = `(${v.videos.length})`;
+    $("videoEmpty").className = v.videos.length ? "hint hidden" : "hint";
+    const ytChannels = (ST?.channels || []).filter((c) => c.connected);
+    v.videos.forEach((x) => {
+      const tr = document.createElement("tr");
+      let status;
+      if (x.uploaded) {
+        status = `<span class="tag-up">✓ <a href="https://youtu.be/${esc(x.youtube_id)}" target="_blank" rel="noopener">uploaded</a></span>` +
+          (x.channel ? `<span class="muted small"> ${esc(x.channel)}</span>` : "");
+      } else if (x.pending_upload) {
+        status = `<span class="tag-ready">📦 Ready to upload</span>`;
+      } else {
+        status = `<span class="${x.offline ? "tag-off" : "tag-pending"}">${x.offline ? "local" : "pending"}</span>`;
+      }
+      const ytLink = x.youtube_url
+        ? `<a href="${esc(x.youtube_url)}" target="_blank" rel="noopener" title="Watch on YouTube">▶ Watch</a>`
+        : `<span class="muted">—</span>`;
+      tr.innerHTML = `<td class="date">${esc(x.date.replace("_", " "))}${x.made_for ? `<span class="topic-cell">for ${esc(x.made_for)}</span>` : ""}</td>
+        <td class="title-cell"><a href="/api/video/${encodeURIComponent(x.date)}" target="_blank" rel="noopener">${esc(x.title)}</a>
+          <span class="topic-cell">${esc(x.topic)}${x.images ? ` · images: ${esc([...new Set(x.images)].join(", "))}` : ""}</span></td>
+        <td class="num">${fmtDur(x.duration)}</td><td class="yt-link">${ytLink}</td><td>${status}</td>`;
+      rows.appendChild(tr);
+    });
+  } catch (e) { /* ignore */ }
+}
+
+async function refreshLogs() {
+  try {
+    const l = await API.get("/api/logs");
+    const box = $("logBox");
+    const text = l.logs.join("\n");
+    if (text.length !== logLen) {
+      const atBottom = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+      box.textContent = text;
+      if (atBottom) box.scrollTop = box.scrollHeight;
+      logLen = text.length;
+    }
+  } catch (e) { /* ignore */ }
+}
+
+/* ============ SETTINGS PANEL BUTTONS ============ */
+$("generateBtn").onclick = async () => {
+  const res = await API.post("/api/generate", { channel_id: $("runChannel").value });
+  flash($("runMsg"), res.ok ? (res.queued ? "Queued — starts after the current video." : "Started — watch the Studio log.") : `✗ ${res.error}`);
+  refreshStatus();
+};
+$("cancelBtn").onclick = async () => {
+  if (!confirm("Stop the video being generated now (and clear the queue)?")) return;
+  const res = await API.post("/api/cancel");
+  flash($("runMsg"), res.cancelled ? "Cancelled." : "Nothing was running — queue cleared.");
+  refreshStatus();
+};
+$("uploadBtn").onclick = async () => {
+  const res = await API.post("/api/upload");
+  flash($("runMsg"), `Uploaded ${res.uploaded} video(s) — see the log.`);
+  refreshAll();
+};
+
+/* ============ GOOGLE DRIVE BACKUP ============ */
+function renderDrive(s) {
+  const connected = s?.drive_connected || false;
+  const statusEl = $("driveStatus");
+  const connectBtn = $("driveConnectBtn");
+  const disconnectBtn = $("driveDisconnectBtn");
+  if (connected) {
+    statusEl.textContent = "✓ Google Drive connected — videos are backed up automatically";
+    statusEl.className = "hint";
+    connectBtn.classList.add("hidden");
+    disconnectBtn.classList.remove("hidden");
+  } else {
+    statusEl.textContent = "Not connected — click below to connect your Google Drive";
+    statusEl.className = "hint muted";
+    connectBtn.classList.remove("hidden");
+    disconnectBtn.classList.add("hidden");
+  }
+}
+$("driveConnectBtn").onclick = async () => {
+  const msgEl = $("driveMsg");
+  // Pre-open popup before any async work
+  const pop = window.open("", "_blank", "width=520,height=680");
+  if (!pop) {
+    msgEl.textContent = "Popup blocked — allow popups and try again.";
+    return;
+  }
+  try {
+    const res = await API.post("/api/drive/connect");
+    if (!res.ok) {
+      pop.close();
+      msgEl.textContent = `✗ ${res.error || "Failed to start"}`;
+      return;
+    }
+    pop.location.href = res.auth_url;
+    pop.focus();
+    msgEl.textContent = "Waiting for Google sign-in…";
+    // Listen for postMessage from callback
+    const onMsg = (ev) => {
+      if (ev.data && ev.data.type === "drive-signin") {
+        window.removeEventListener("message", onMsg);
+        clearInterval(pollTimer);
+        if (ev.data.ok) {
+          msgEl.textContent = "✓ Google Drive connected!";
+          refreshAll();
+        } else {
+          msgEl.textContent = `✗ ${ev.data.message || "Sign-in failed"}`;
+        }
+        setTimeout(() => { msgEl.textContent = ""; }, 5000);
+      }
+    };
+    window.addEventListener("message", onMsg);
+    // Listen for localStorage broadcast
+    const onStorage = (ev) => {
+      if (ev.key === "drive_oauth_callback") {
+        try {
+          const data = JSON.parse(ev.newValue);
+          if (data.type === "drive-signin") {
+            window.removeEventListener("storage", onStorage);
+            clearInterval(pollTimer);
+            if (data.ok) {
+              msgEl.textContent = "✓ Google Drive connected!";
+              refreshAll();
+            } else {
+              msgEl.textContent = `✗ ${data.message || "Sign-in failed"}`;
+            }
+            setTimeout(() => { msgEl.textContent = ""; }, 5000);
+          }
+        } catch (e) { /* ignore */ }
+      }
+    };
+    window.addEventListener("storage", onStorage);
+    // Polling fallback
+    let pollCount = 0;
+    const pollTimer = setInterval(async () => {
+      pollCount++;
+      if (pollCount > 60) {
+        clearInterval(pollTimer);
+        window.removeEventListener("message", onMsg);
+        window.removeEventListener("storage", onStorage);
+        msgEl.textContent = "Sign-in timed out — try again.";
+        return;
+      }
+      try {
+        const s = await API.get("/api/status");
+        if (s.drive_connected) {
+          clearInterval(pollTimer);
+          window.removeEventListener("message", onMsg);
+          window.removeEventListener("storage", onStorage);
+          msgEl.textContent = "✓ Google Drive connected!";
+          setTimeout(() => { msgEl.textContent = ""; }, 5000);
+          refreshAll();
+        }
+      } catch (e) { /* ignore */ }
+    }, 1000);
+    // Check if popup closed
+    if (pop) {
+      const checkClosed = setInterval(() => {
+        if (pop && pop.closed) {
+          clearInterval(checkClosed);
+          msgEl.textContent = "Window closed — checking connection…";
+        }
+      }, 500);
+      setTimeout(() => clearInterval(checkClosed), 30000);
+    }
+  } catch (e) {
+    pop.close();
+    msgEl.textContent = `✗ ${e.message || "Error"}`;
+  }
+};
+$("driveDisconnectBtn").onclick = async () => {
+  if (!confirm("Disconnect Google Drive? Future videos will not be backed up.")) return;
+  const res = await API.post("/api/drive/disconnect");
+  if (res.ok) {
+    flash($("driveMsg"), "✓ Google Drive disconnected");
+    refreshAll();
+  } else {
+    flash($("driveMsg"), `✗ ${res.error || "Failed"}`);
+  }
+};
+
+/* ============ POLLING LOOP ============ */
+async function refreshAll() {
+  await refreshStatus();
+  await Promise.all([refreshUsage(), refreshVideos(), refreshLogs()]);
+}
+async function loop() {
+  await refreshAll();
+  setTimeout(loop, 5000);
+}
+
+API.get("/api/setup").then((s) => { if (!s.setup_done) openWizard(); });
+loop();
+
+/* ---------------- music library ---------------- */
+let musicSig = "";
+function renderMusic(tracks) {
+  const sig = JSON.stringify(tracks || []);
+  if (sig === musicSig) return;
+  musicSig = sig;
+  const ul = $("musicList");
+  ul.innerHTML = tracks.length ? "" : "<li class='empty'>No tracks — the generated ambient pad is used.</li>";
+  tracks.forEach((t) => {
+    const li = document.createElement("li");
+    li.innerHTML = `<span class="mono">${esc(t)}</span>`;
+    const del = document.createElement("button");
+    del.className = "btn btn-small btn-danger"; del.textContent = "Remove";
+    del.onclick = async () => { const r = await API.del(`/api/music/${encodeURIComponent(t)}`); renderMusic(r.tracks || []); };
+    li.appendChild(del); ul.appendChild(li);
+  });
+}
+$("musicUpload").onclick = async () => {
+  const files = [...$("musicFile").files];
+  if (!files.length) { flash($("musicMsg"), "Choose audio files first."); return; }
+  for (const f of files) {
+    $("musicMsg").textContent = `Uploading ${f.name}…`;
+    const r = await fetch("/api/music", { method: "POST", headers: { "X-Filename": encodeURIComponent(f.name) }, body: f }).then(_json);
+    if (!r.ok) { flash($("musicMsg"), `✗ ${f.name}: ${r.error}`, 8000); return; }
+    renderMusic(r.tracks);
+  }
+  $("musicFile").value = "";
+  flash($("musicMsg"), "✓ Uploaded");
+};
