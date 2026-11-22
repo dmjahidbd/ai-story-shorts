@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>AI Story Shorts — Studio</title>
+<title>AI Story Studio</title>
 <link href="https://api.fontshare.com/v2/css?f[]=clash-display@400,500,600&f[]=satoshi@300,400,500,700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=14">
+<link rel="stylesheet" href="/static/style.css?v=20">
 </head>
 <body>
 
@@ -90,32 +90,47 @@
 
 <!-- ============ MAIN PANEL ============ -->
 <header class="topbar">
-  <div class="brand">
-    <div class="brand-mark" aria-hidden="true">▶</div>
-    <div>
-      <h1>AI Story Shorts</h1>
-      <p class="brand-sub">Faceless video studio</p>
+  <div class="topbar-row">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">▶</div>
+      <div>
+        <h1>AI Story Studio</h1>
+        <p class="brand-sub">Faceless video studio</p>
+      </div>
+    </div>
+    <div class="top-status">
+      <button id="globalRunBtn" class="btn btn-primary btn-run" title="Start/Resume generation">▶ Run</button>
+      <button id="globalPauseBtn" class="btn btn-danger btn-pause hidden" title="Pause generation">⏸ Pause</button>
+      <span id="statusPill" class="pill pill-idle">idle</span>
+      <span id="runInfo" class="muted small"></span>
+      <span id="pauseReason" class="pause-reason hidden"></span>
+      <button id="themeToggle" class="btn btn-small" title="Toggle dark/light theme">🌙 Theme</button>
+      <button id="openSettings" class="btn btn-small">⚙ Settings</button>
+      <button id="openWizard" class="btn btn-small">Setup guide</button>
+      <a href="/logout" id="logoutLink" class="btn btn-small">Log out</a>
     </div>
   </div>
-  <div class="top-status">
-    <button id="globalRunBtn" class="btn btn-primary btn-run" title="Start/Resume generation">▶ Run</button>
-    <button id="globalPauseBtn" class="btn btn-danger btn-pause hidden" title="Pause generation">⏸ Pause</button>
-    <span id="statusPill" class="pill pill-idle">idle</span>
-    <span id="runInfo" class="muted small"></span>
-    <span id="pauseReason" class="pause-reason hidden"></span>
-    <button id="themeToggle" class="btn btn-small" title="Toggle dark/light theme">🌙 Theme</button>
-    <button id="openSettings" class="btn btn-small">⚙ Settings</button>
-    <button id="openWizard" class="btn btn-small">Setup guide</button>
-    <a href="/logout" id="logoutLink" class="btn btn-small">Log out</a>
-  </div>
+  <!-- Navigation Menu -->
+  <nav class="nav-menu">
+    <button class="nav-item active" data-page="home">🏠 Home</button>
+    <button class="nav-item" data-page="shorts">📱 Shorts</button>
+    <button class="nav-item" data-page="longvideo">🎬 Long Video</button>
+  </nav>
 </header>
 
 <div id="alert" class="alert hidden"></div>
 
-<!-- SECTION 1: Usage & Statistics (merged) -->
-<section class="full-width-section">
+<!-- ==================== HOME PAGE ==================== -->
+<div id="page-home" class="page active">
+<section class="main-section">
+  <div class="section-header">
+    <h2>🏠 Dashboard</h2>
+    <p class="hint">Overview of your studio activity, queue, videos, and channel status.</p>
+  </div>
+
+  <!-- Usage & Statistics -->
   <div class="card card-usage">
-    <h2>Usage &amp; Statistics</h2>
+    <h3>Usage Today</h3>
     <div class="usage-grid">
       <div class="usage-item">
         <span class="usage-num" id="uApi">—</span>
@@ -150,12 +165,10 @@
     </div>
     <ul id="uKeyRows" class="usage-keys"></ul>
   </div>
-</section>
 
-<!-- SECTION 2: Channel Quota (merged) -->
-<section class="full-width-section">
+  <!-- Channel Quota Summary -->
   <div class="card card-quota">
-    <h2>Channel quota</h2>
+    <h3>Channel Quota</h3>
     <div style="overflow-x:auto;">
       <table class="quota-summary">
         <thead>
@@ -166,12 +179,10 @@
     </div>
     <p id="quotaEmpty" class="hint hidden">No channels configured.</p>
   </div>
-</section>
 
-<!-- SECTION 3: Queue — currently generating + queued next -->
-<section class="full-width-section">
+  <!-- Queue -->
   <div class="card card-queue">
-    <h2>Queue <span id="queueCount" class="muted small"></span></h2>
+    <h3>Queue <span id="queueCount" class="muted small"></span></h3>
     <div class="scroll-container" id="queueScrollContainer">
       <div class="scroll-handle" id="queueScrollHandle">↕</div>
       <div class="scroll-content" id="queueScrollContent">
@@ -185,12 +196,10 @@
       </div>
     </div>
   </div>
-</section>
 
-<!-- SECTION 4: Ready & Uploaded Videos -->
-<section class="full-width-section">
+  <!-- Videos -->
   <div class="card card-videos">
-    <h2>Videos <span id="videoCount" class="muted small"></span></h2>
+    <h3>Videos <span id="videoCount" class="muted small"></span></h3>
     <div class="scroll-container" id="videoScrollContainer">
       <div class="scroll-handle" id="videoScrollHandle">↕</div>
       <div class="scroll-content" id="videoScrollContent">
@@ -204,12 +213,10 @@
       </div>
     </div>
   </div>
-</section>
 
-<!-- SECTION 5: Studio Log -->
-<section class="full-width-section">
+  <!-- Studio Log -->
   <div class="card card-log">
-    <h2>Studio log</h2>
+    <h3>Studio Log</h3>
     <div class="scroll-container" id="logScrollContainer">
       <div class="scroll-handle" id="logScrollHandle">↕</div>
       <div class="scroll-content" id="logScrollContent">
@@ -218,24 +225,160 @@
     </div>
   </div>
 </section>
+</div>
 
-<!-- SECTION 6: Channels (at bottom) -->
-<section class="full-width-section">
+<!-- ==================== SHORTS PAGE ==================== -->
+<div id="page-shorts" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>📱 Shorts / Reels</h2>
+    <p class="hint">Manage your short-form video channels. Each channel auto-generates and uploads short videos on schedule.</p>
+  </div>
+
+  <!-- Channels List -->
   <div class="card card-channels">
-    <h2>Channels</h2>
+    <div class="card-header-row">
+      <h3>Channels</h3>
+      <div class="key-add add-channel">
+        <input id="newChannelName" type="text" placeholder="New channel name">
+        <select id="newChannelType">
+          <option value="yt">YouTube channel</option>
+          <option value="local">Save on Mac only</option>
+        </select>
+        <button id="addChannel" class="btn btn-primary">+ Add channel</button>
+      </div>
+    </div>
     <p class="hint">Each channel has its own niche, language and schedule. Videos made for a channel are uploaded to that channel.</p>
     <div id="channelCards"></div>
-    <div class="key-add add-channel">
-      <input id="newChannelName" type="text" placeholder="New channel name">
-      <select id="newChannelType">
-        <option value="yt">YouTube channel</option>
-        <option value="local">Save on Mac only</option>
-      </select>
-      <button id="addChannel" class="btn btn-primary">Add channel</button>
-    </div>
     <p id="channelMsg" class="hint"></p>
   </div>
 </section>
+</div>
+
+<!-- ==================== LONG VIDEO PAGE ==================== -->
+<div id="page-longvideo" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>🎬 Long Video Generation</h2>
+    <p class="hint">Create long-form videos with parallel scene generation. Multiple scenes process simultaneously using different AI providers to avoid rate limits.</p>
+  </div>
+
+  <!-- Batch Job Creator -->
+  <div class="card card-batch-creator">
+    <h3>Create Long Video Job</h3>
+    <p class="hint">Set up a batch job with custom settings. All scenes generate in parallel for fast long-video creation.</p>
+
+    <div class="batch-form-grid">
+      <div class="field">
+        <label for="batchJobChannel">YouTube channel</label>
+        <select id="batchJobChannel"></select>
+      </div>
+      <div class="field">
+        <label for="batchJobNiche">Niche</label>
+        <select id="batchJobNiche">
+          <option value="history_disasters">History &amp; Disasters</option>
+          <option value="ai_tech">AI &amp; Technology</option>
+          <option value="mysteries">Mysteries</option>
+          <option value="space">Space</option>
+          <option value="psychology">Psychology</option>
+          <option value="finance">Finance</option>
+          <option value="health">Health</option>
+          <option value="true_crime">True Crime</option>
+          <option value="nature">Nature</option>
+          <option value="philosophy">Philosophy</option>
+          <option value="science_facts">Science Facts</option>
+          <option value="motivation">Motivation</option>
+          <option value="spirituality">Spirituality</option>
+          <option value="relationships">Relationships</option>
+          <option value="productivity">Productivity</option>
+          <option value="gaming">Gaming</option>
+          <option value="movies_tv">Movies &amp; TV</option>
+          <option value="food">Food</option>
+          <option value="travel">Travel</option>
+          <option value="animals">Animals</option>
+          <option value="inventions">Inventions</option>
+          <option value="mythology">Mythology</option>
+          <option value="dark_history">Dark History</option>
+          <option value="future_predictions">Future Predictions</option>
+          <option value="life_hacks">Life Hacks</option>
+          <option value="custom">Custom (type below)</option>
+        </select>
+      </div>
+      <div class="field" id="batchJobCustomNicheField" style="display:none">
+        <label for="batchJobCustomNiche">Custom niche description</label>
+        <input id="batchJobCustomNiche" type="text" placeholder="e.g. Romanian language lessons for kids">
+      </div>
+      <div class="field">
+        <label for="batchJobScenes">Number of scenes (1 scene ≈ 10 seconds)</label>
+        <input id="batchJobScenes" type="number" min="3" max="200" value="12">
+        <p class="hint small">Short: 6 scenes (~1 min) · Medium: 12 scenes (~2 min) · Long: 60 scenes (~10 min) · Extra long: 120 scenes (~20 min)</p>
+      </div>
+      <div class="field">
+        <label for="batchJobVoice">Voice</label>
+        <select id="batchJobVoice">
+          <option value="">Use channel default</option>
+          <option value="en-US-ChristopherNeural">English — Christopher (Male)</option>
+          <option value="en-US-AriaNeural">English — Aria (Female)</option>
+          <option value="en-GB-RyanNeural">English (UK) — Ryan (Male)</option>
+          <option value="en-GB-SoniaNeural">English (UK) — Sonia (Female)</option>
+          <option value="bn-BD-PradeepNeural">Bengali — Pradeep (Male)</option>
+          <option value="bn-BD-NabanitaNeural">Bengali — Nabanita (Female)</option>
+          <option value="ro-RO-EmilNeural">Romanian — Emil (Male)</option>
+          <option value="ro-RO-AlinaNeural">Romanian — Alina (Female)</option>
+          <option value="hi-IN-MadhurNeural">Hindi — Madhur (Male)</option>
+          <option value="hi-IN-SwaraNeural">Hindi — Swara (Female)</option>
+          <option value="es-ES-AlvaroNeural">Spanish — Alvaro (Male)</option>
+          <option value="es-ES-ElviraNeural">Spanish — Elvira (Female)</option>
+          <option value="pt-BR-AntonioNeural">Portuguese — Antonio (Male)</option>
+          <option value="pt-BR-FranciscaNeural">Portuguese — Francisca (Female)</option>
+          <option value="fr-FR-HenriNeural">French — Henri (Male)</option>
+          <option value="fr-FR-HenriNeural">French — Denise (Female)</option>
+          <option value="de-DE-ConradNeural">German — Conrad (Male)</option>
+          <option value="de-DE-KatjaNeural">German — Katja (Female)</option>
+          <option value="ar-SA-HamedNeural">Arabic — Hamed (Male)</option>
+          <option value="ar-SA-ZariyahNeural">Arabic — Zariyah (Female)</option>
+          <option value="id-ID-ArdiNeural">Indonesian — Ardi (Male)</option>
+          <option value="id-ID-GadisNeural">Indonesian — Gadis (Female)</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="batchJobInstruction">Custom instruction (optional)</label>
+        <textarea id="batchJobInstruction" rows="3" placeholder="e.g. Focus on scientific facts, use simple language for kids, include surprising statistics"></textarea>
+      </div>
+      <div class="field">
+        <label for="batchJobCount">Number of videos to generate</label>
+        <input id="batchJobCount" type="number" min="1" max="50" value="1">
+      </div>
+      <div class="field">
+        <label for="batchJobDailyLimit">Daily upload limit</label>
+        <input id="batchJobDailyLimit" type="number" min="1" max="50" value="5">
+        <p class="hint small">Maximum videos uploaded to YouTube per day from this batch job.</p>
+      </div>
+      <div class="field">
+        <label for="batchJobPrivacy">Privacy</label>
+        <select id="batchJobPrivacy">
+          <option value="public">Public</option>
+          <option value="unlisted">Unlisted</option>
+          <option value="private">Private</option>
+        </select>
+      </div>
+      <div class="field">
+        <label class="check"><input type="checkbox" id="batchJobMadeForKids"> Made for kids</label>
+      </div>
+    </div>
+    <button id="batchJobCreateBtn" class="btn btn-primary btn-lg">🚀 Create batch job</button>
+    <p id="batchJobMsg" class="hint"></p>
+  </div>
+
+  <!-- Active Batch Jobs -->
+  <div class="card card-batch-jobs">
+    <h3>Active Batch Jobs</h3>
+    <p class="hint">Your long video jobs and their progress. Each scene generates in parallel using different AI providers.</p>
+    <div id="batchJobList"></div>
+    <p id="batchJobListEmpty" class="hint hidden">No active batch jobs. Create one above to start.</p>
+  </div>
+</section>
+</div>
 
 <!-- SETTINGS PANEL (collapsible overlay) -->
 <div id="settingsPanel" class="settings-panel hidden">
@@ -256,41 +399,6 @@
         <button id="cancelBtn" class="btn btn-danger btn-ghost hidden">Cancel generation</button>
         <button id="uploadBtn" class="btn btn-ghost">Upload pending videos</button>
         <p id="runMsg" class="hint"></p>
-      </div>
-
-      <div class="card">
-        <h2>Batch operations</h2>
-        <p class="hint">Generate multiple videos at once or paste custom topics for bulk generation.</p>
-
-        <details class="adv">
-          <summary>Pre-generate videos</summary>
-          <p class="hint small">Queue multiple videos ahead of schedule. They'll be generated one by one and uploaded at their scheduled times.</p>
-          <div class="field">
-            <label for="batchChannel">Channel</label>
-            <select id="batchChannel"></select>
-          </div>
-          <div class="field">
-            <label for="batchCount">Number of videos</label>
-            <input id="batchCount" type="number" min="1" max="20" value="3">
-          </div>
-          <button id="batchGenerateBtn" class="btn btn-primary">Queue batch generation</button>
-          <p id="batchMsg" class="hint"></p>
-        </details>
-
-        <details class="adv">
-          <summary>Bulk topic input</summary>
-          <p class="hint small">Paste topics (one per line). Each topic becomes a separate video queued for generation.</p>
-          <div class="field">
-            <label for="batchTopicChannel">Channel</label>
-            <select id="batchTopicChannel"></select>
-          </div>
-          <div class="field">
-            <label for="batchTopics">Topics (one per line)</label>
-            <textarea id="batchTopics" rows="6" placeholder="The history of the Great Wall&#10;Why volcanoes erupt&#10;How black holes form"></textarea>
-          </div>
-          <button id="batchTopicsBtn" class="btn btn-primary">Queue topics for generation</button>
-          <p id="batchTopicsMsg" class="hint"></p>
-        </details>
       </div>
 
       <div class="card">
@@ -380,6 +488,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=17"></script>
+<script src="/static/app.js?v=20"></script>
 </body>
 </html>

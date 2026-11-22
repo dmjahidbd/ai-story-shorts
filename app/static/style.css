@@ -48,9 +48,12 @@ h2 { font-size: 0.95rem; font-weight: 500; text-transform: uppercase; letter-spa
 
 /* ---- top bar ---- */
 .topbar {
-  display: flex; align-items: center; justify-content: space-between;
+  display: flex; flex-direction: column; align-items: stretch; gap: 0.5rem;
   padding: 0.6rem 1.2rem; border-bottom: 1px solid var(--border);
   background: var(--topbar-bg);
+}
+.topbar > .topbar-row {
+  display: flex; align-items: center; justify-content: space-between;
 }
 .brand { display: flex; align-items: center; gap: 0.6rem; }
 .brand-mark {
@@ -90,14 +93,100 @@ h2 { font-size: 0.95rem; font-weight: 500; text-transform: uppercase; letter-spa
   padding: 0.15rem 0.4rem; border-radius: 4px; background: #3a2224; border: 1px solid #6b3538;
 }
 
-/* ---- full-width sections ---- */
-.full-width-section {
+/* ---- navigation menu ---- */
+.nav-menu {
+  display: flex; align-items: center; gap: 0.3rem;
+  padding: 0.3rem 0;
+}
+.nav-item {
+  background: transparent; border: 1px solid transparent; border-radius: 6px;
+  color: var(--muted); font-size: 0.75rem; font-weight: 500;
+  padding: 0.35rem 0.8rem; cursor: pointer; transition: all 0.15s;
+  font-family: "Satoshi", sans-serif;
+}
+.nav-item:hover {
+  background: var(--surface-2); color: var(--text);
+}
+.nav-item.active {
+  background: var(--gold); color: #141410; border-color: var(--gold);
+  font-weight: 600;
+}
+
+/* ---- page switching ---- */
+.page { display: none; }
+.page.active { display: block; }
+
+/* ---- main sections ---- */
+.main-section {
   padding: 0 1.2rem; max-width: 1280px; margin: 0.75rem auto 0;
+}
+.section-header {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 0.5rem;
+}
+.section-header h2 {
+  font-size: 1rem;
+  margin-bottom: 0.2rem;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.section-header .hint {
+  font-size: 0.7rem;
+  color: var(--muted);
 }
 
 .card {
   background: var(--surface); border: 1px solid var(--border);
-  border-radius: 10px; padding: 0.75rem 1rem; margin-bottom: 0;
+  border-radius: 10px; padding: 0.75rem 1rem; margin-bottom: 0.5rem;
+}
+.card h3 {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--gold);
+  margin-bottom: 0.5rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+/* ---- batch form grid ---- */
+.batch-form-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+.batch-form-grid .field {
+  margin-bottom: 0;
+}
+.batch-form-grid textarea {
+  grid-column: 1 / -1;
+}
+
+/* ---- card header row (channels) ---- */
+.card-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+}
+.card-header-row h3 {
+  margin-bottom: 0;
+}
+.card-header-row .add-channel {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+/* ---- full-width sections (legacy) ---- */
+.full-width-section {
+  padding: 0 1.2rem; max-width: 1280px; margin: 0.75rem auto 0;
 }
 
 /* ---- scrollable containers with adjustable height ---- */

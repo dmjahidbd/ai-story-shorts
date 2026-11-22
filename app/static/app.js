@@ -1012,13 +1012,8 @@ async function refreshStatus() {
     const sel = $("runChannel"), cur = sel.value;
     sel.innerHTML = (s.channels || []).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
     if (s.channels.some((c) => c.id === cur)) sel.value = cur;
-    // Batch channel selects
-    const batchSel = $("batchChannel"), batchCur = batchSel.value;
-    batchSel.innerHTML = (s.channels || []).filter(c => c.enabled).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
-    if (s.channels.some((c) => c.id === batchCur)) batchSel.value = batchCur;
-    const topicSel = $("batchTopicChannel"), topicCur = topicSel.value;
-    topicSel.innerHTML = (s.channels || []).filter(c => c.enabled).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
-    if (s.channels.some((c) => c.id === topicCur)) topicSel.value = topicCur;
+    // Batch job channel select
+    populateBatchJobChannels(s);
 
     // Key provider select
     const kp = $("newKeyProvider"), kcur = kp.value;
@@ -1032,6 +1027,7 @@ async function refreshStatus() {
     renderQuotaSummary(s);
     renderQueue(s);
     renderDrive(s);
+    renderBatchJobs(s);
   } catch (e) {
     $("statusPill").textContent = "offline";
   }
@@ -1169,35 +1165,98 @@ $("uploadBtn").onclick = async () => {
 };
 
 /* ============ BATCH OPERATIONS ============ */
-$("batchGenerateBtn").onclick = async () => {
-  const channel_id = $("batchChannel").value;
-  const count = parseInt($("batchCount").value) || 3;
-  const msgEl = $("batchMsg");
-  msgEl.textContent = "Queuing…";
-  const res = await API.post("/api/batch-generate", { channel_id, count });
+
+// Toggle custom niche field
+$("batchJobNiche").onchange = () => {
+  const show = $("batchJobNiche").value === "custom";
+  $("batchJobCustomNicheField").style.display = show ? "block" : "none";
+};
+
+// Create batch job
+$("batchJobCreateBtn").onclick = async () => {
+  const channel_id = $("batchJobChannel").value;
+  const niche = $("batchJobNiche").value;
+  const custom_niche = $("batchJobCustomNiche").value.trim();
+  const scenes = parseInt($("batchJobScenes").value) || 12;
+  const voice = $("batchJobVoice").value;
+  const instruction = $("batchJobInstruction").value.trim();
+  const count = parseInt($("batchJobCount").value) || 1;
+  const daily_limit = parseInt($("batchJobDailyLimit").value) || 5;
+  const privacy = $("batchJobPrivacy").value;
+  const made_for_kids = $("batchJobMadeForKids").checked;
+  const msgEl = $("batchJobMsg");
+
+  if (!channel_id) { msgEl.textContent = "✗ Select a channel."; return; }
+  if (niche === "custom" && !custom_niche) { msgEl.textContent = "✗ Enter custom niche description."; return; }
+
+  msgEl.textContent = "Creating batch job…";
+  const body = { channel_id, niche, scenes, voice, instruction, count, daily_limit, privacy, made_for_kids };
+  if (niche === "custom") body.custom_niche = custom_niche;
+
+  const res = await API.post("/api/batch-jobs", body);
   if (res.ok) {
-    msgEl.textContent = `✓ Queued ${res.queued} video(s). ${res.daily_remaining} remaining today.`;
+    msgEl.textContent = `✓ Batch job created: ${res.job_id} (${count} videos, ${scenes} scenes each)`;
+    $("batchJobInstruction").value = "";
   } else {
     msgEl.textContent = `✗ ${res.error}`;
   }
-  setTimeout(() => { msgEl.textContent = ""; }, 5000);
+  setTimeout(() => { msgEl.textContent = ""; }, 8000);
   refreshStatus();
 };
-$("batchTopicsBtn").onclick = async () => {
-  const channel_id = $("batchTopicChannel").value;
-  const topics = $("batchTopics").value;
-  const msgEl = $("batchTopicsMsg");
-  msgEl.textContent = "Queuing…";
-  const res = await API.post("/api/batch-topics", { channel_id, topics });
-  if (res.ok) {
-    msgEl.textContent = `✓ Queued ${res.queued} topic(s). ${res.daily_remaining} remaining today.`;
-    $("batchTopics").value = "";
-  } else {
-    msgEl.textContent = `✗ ${res.error}`;
+
+// Render batch job list
+function renderBatchJobs(s) {
+  const jobs = s.batch_jobs || [];
+  const list = $("batchJobList");
+  const empty = $("batchJobListEmpty");
+  if (!jobs || jobs.length === 0) {
+    list.innerHTML = "";
+    empty.classList.remove("hidden");
+    return;
   }
-  setTimeout(() => { msgEl.textContent = ""; }, 5000);
-  refreshStatus();
-};
+  empty.classList.add("hidden");
+  list.innerHTML = jobs.map(j => {
+    const ch = s.channels?.find(c => c.id === j.channel_id);
+    const pct = j.total > 0 ? Math.round(j.done / j.total * 100) : 0;
+    const statusIcon = j.status === "running" ? "▶" : j.status === "paused" ? "⏸" : j.status === "done" ? "✓" : j.status === "failed" ? "✗" : "⏳";
+    return `
+      <div class="card" style="margin-bottom:8px;padding:10px">
+        <div class="row" style="justify-content:space-between;align-items:center">
+          <div>
+            <strong>${statusIcon} ${esc(ch?.name || j.channel_id)}</strong>
+            <span class="muted small"> · ${j.niche} · ${j.scenes} scenes · ${j.done}/${j.total} videos</span>
+            <div class="progress-bar" style="margin-top:4px"><div class="progress-fill" style="width:${pct}%"></div></div>
+          </div>
+          <div>
+            ${j.status !== "done" ? `<button class="btn btn-small btn-danger batch-job-cancel" data-id="${esc(j.job_id)}">Cancel</button>` : ""}
+            <span class="muted small">ID: ${esc(j.job_id.slice(0,8))}</span>
+          </div>
+        </div>
+        ${j.current_video ? `<p class="hint small">Now: ${esc(j.current_video)}</p>` : ""}
+        ${j.error ? `<p class="hint" style="color:#f87171">✗ ${esc(j.error)}</p>` : ""}
+      </div>`;
+  }).join("");
+
+  // Bind cancel buttons
+  list.querySelectorAll(".batch-job-cancel").forEach(btn => {
+    btn.onclick = async () => {
+      const jobId = btn.dataset.id;
+      const res = await API.del(`/api/batch-jobs/${jobId}`);
+      if (res.ok) refreshStatus();
+    };
+  });
+}
+
+// Populate batch job channel select
+function populateBatchJobChannels(s) {
+  const sel = $("batchJobChannel");
+  if (!sel) return;
+  const cur = sel.value;
+  sel.innerHTML = (s.channels || []).filter(c => c.enabled).map(c =>
+    `<option value="${esc(c.id)}">${esc(c.name)}</option>`
+  ).join("");
+  if (s.channels.some(c => c.id === cur)) sel.value = cur;
+}
 
 /* ============ GOOGLE DRIVE BACKUP ============ */
 function renderDrive(s) {
@@ -1318,6 +1377,28 @@ $("driveDisconnectBtn").onclick = async () => {
     flash($("driveMsg"), `✗ ${res.error || "Failed"}`);
   }
 };
+
+/* ============ PAGE NAVIGATION ============ */
+function switchPage(pageName) {
+  // Hide all pages
+  document.querySelectorAll(".page").forEach(p => p.classList.remove("active"));
+  // Show target page
+  const target = document.getElementById(`page-${pageName}`);
+  if (target) target.classList.add("active");
+  // Update nav menu
+  document.querySelectorAll(".nav-item").forEach(btn => {
+    btn.classList.toggle("active", btn.dataset.page === pageName);
+  });
+  // Save preference
+  localStorage.setItem("aistudio_page", pageName);
+}
+// Handle nav clicks
+document.querySelectorAll(".nav-item").forEach(btn => {
+  btn.onclick = () => switchPage(btn.dataset.page);
+});
+// Restore last page
+const savedPage = localStorage.getItem("aistudio_page");
+if (savedPage) switchPage(savedPage);
 
 /* ============ POLLING LOOP ============ */
 async function refreshAll() {
