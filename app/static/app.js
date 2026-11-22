@@ -479,21 +479,22 @@ function channelStatusText(ch) {
 }
 
 function renderChannels(s) {
-  const sig = JSON.stringify(s.channels.map((c) => [c.id, c.connected, c.youtube, c.client_secret_file]));
+  const shortsChannels = (s.channels || []).filter(ch => (ch.type || "shorts") === "shorts");
+  const sig = JSON.stringify(shortsChannels.map((c) => [c.id, c.connected, c.youtube, c.client_secret_file]));
   const box = $("channelCards");
   if (sig === channelSig) {
-    s.channels.forEach((ch) => {
+    shortsChannels.forEach((ch) => {
       const el = box.querySelector(`[data-cid="${ch.id}"] .ch-status`);
       if (el) el.textContent = channelStatusText(ch);
     });
     return;
   }
   channelSig = sig;
-  box.innerHTML = s.channels.length ? "" : "<p class='hint'>No channels yet — add one below.</p>";
+  box.innerHTML = shortsChannels.length ? "" : "<p class='hint'>No shorts channels yet — add one below.</p>";
   const dailyOpts = s.daily_video_options || {};
   const scriptOpts = { "": "Use global setting", ...Object.fromEntries(s.script_providers.map((p) => [p, providerLabel(p)])) };
   const imageOpts = { "": "Use global setting", ...s.image_providers };
-  s.channels.forEach((ch) => {
+  shortsChannels.forEach((ch) => {
     const card = document.createElement("div");
     card.className = "ch-card";
     card.dataset.cid = ch.id;
@@ -740,6 +741,298 @@ $("addChannel").onclick = async () => {
     pop.focus();
     oauthDialog(res.id, res, $("channelMsg"), pop);
   } else flash($("channelMsg"), "✓ Channel added — set its niche and schedule above.");
+  refreshAll();
+};
+
+/* ============ LONG VIDEO CHANNELS ============ */
+let longChannelSig = "";
+
+function renderLongVideoChannels(s) {
+  const longChannels = (s.channels || []).filter(ch => ch.type === "long_video");
+  const sig = JSON.stringify(longChannels.map((c) => [c.id, c.connected, c.youtube, c.client_secret_file, c.scenes, c.voice, c.custom_instruction]));
+  const box = $("longChannelCards");
+  if (sig === longChannelSig) {
+    longChannels.forEach((ch) => {
+      const el = box.querySelector(`[data-cid="${ch.id}"] .ch-status`);
+      if (el) el.textContent = channelStatusText(ch);
+    });
+    return;
+  }
+  longChannelSig = sig;
+  box.innerHTML = longChannels.length ? "" : "<p class='hint'>No long video channels yet — add one above.</p>";
+  const dailyOpts = s.daily_video_options || {};
+  const scriptOpts = { "": "Use global setting", ...Object.fromEntries(s.script_providers.map((p) => [p, providerLabel(p)])) };
+  const imageOpts = { "": "Use global setting", ...s.image_providers };
+  const voiceOpts = [
+    { value: "", label: "Use channel default" },
+    { value: "en-US-ChristopherNeural", label: "English — Christopher (Male)" },
+    { value: "en-US-AriaNeural", label: "English — Aria (Female)" },
+    { value: "en-GB-RyanNeural", label: "English (UK) — Ryan (Male)" },
+    { value: "en-GB-SoniaNeural", label: "English (UK) — Sonia (Female)" },
+    { value: "bn-BD-PradeepNeural", label: "Bengali — Pradeep (Male)" },
+    { value: "bn-BD-NabanitaNeural", label: "Bengali — Nabanita (Female)" },
+    { value: "ro-RO-EmilNeural", label: "Romanian — Emil (Male)" },
+    { value: "ro-RO-AlinaNeural", label: "Romanian — Alina (Female)" },
+    { value: "hi-IN-MadhurNeural", label: "Hindi — Madhur (Male)" },
+    { value: "hi-IN-SwaraNeural", label: "Hindi — Swara (Female)" },
+    { value: "es-ES-AlvaroNeural", label: "Spanish — Alvaro (Male)" },
+    { value: "es-ES-ElviraNeural", label: "Spanish — Elvira (Female)" },
+    { value: "pt-BR-AntonioNeural", label: "Portuguese — Antonio (Male)" },
+    { value: "pt-BR-FranciscaNeural", label: "Portuguese — Francisca (Female)" },
+    { value: "fr-FR-HenriNeural", label: "French — Henri (Male)" },
+    { value: "de-DE-ConradNeural", label: "German — Conrad (Male)" },
+    { value: "de-DE-KatjaNeural", label: "German — Katja (Female)" },
+    { value: "ar-SA-HamedNeural", label: "Arabic — Hamed (Male)" },
+    { value: "ar-SA-ZariyahNeural", label: "Arabic — Zariyah (Female)" },
+    { value: "id-ID-ArdiNeural", label: "Indonesian — Ardi (Male)" },
+    { value: "id-ID-GadisNeural", label: "Indonesian — Gadis (Female)" },
+  ];
+  longChannels.forEach((ch) => {
+    const card = document.createElement("div");
+    card.className = "ch-card";
+    card.dataset.cid = ch.id;
+    const nicheOptsSelected = options(s.niches, ch.niche || "mixed");
+    const voiceOptsSelected = voiceOpts.map(v => `<option value="${v.value}" ${ch.voice === v.value ? "selected" : ""}>${v.label}</option>`).join("");
+    card.innerHTML = `
+      <div class="ch-head">
+        <input class="ch-name" type="text" value="${esc(ch.name)}" aria-label="Channel name">
+        <label class="switch"><input type="checkbox" class="ch-enabled" ${ch.enabled ? "checked" : ""}> Auto-schedule</label>
+      </div>
+      <p class="ch-status hint">${esc(channelStatusText(ch))}</p>
+      <div class="ch-grid">
+        <div class="field"><label>Niche</label>
+          <select class="ch-niche">${nicheOptsSelected}</select>
+          <p class="hint small">One niche per channel. Duplicate this channel to use a different niche.</p>
+        </div>
+        <div class="field"><label>Language</label><select class="ch-language">${options(s.languages, ch.language)}</select></div>
+        <div class="field"><label>Videos per day</label><select class="ch-daily">${options(dailyOpts, String(ch.daily_video_count || 1))}</select></div>
+        <div class="field"><label>Number of scenes (1 scene ≈ 10 seconds)</label>
+          <input class="ch-scenes" type="number" min="3" max="200" value="${ch.scenes || 12}">
+          <p class="hint small">Short: 6 (~1 min) · Medium: 12 (~2 min) · Long: 60 (~10 min) · Extra long: 120 (~20 min)</p>
+        </div>
+        <div class="field"><label>Voice</label>
+          <select class="ch-voice">${voiceOptsSelected}</select>
+        </div>
+        <div class="field"><label>Custom instruction (optional)</label>
+          <textarea class="ch-custom-instruction" rows="2" placeholder="e.g. Focus on scientific facts, use simple language">${esc(ch.custom_instruction || "")}</textarea>
+        </div>
+        <div class="field ${ch.youtube ? "" : "hidden"}"><label>YouTube visibility</label>
+          <select class="ch-privacy">${options({ public: "Public", unlisted: "Unlisted", private: "Private" }, ch.privacy)}</select></div>
+      </div>
+      <div class="field ch-custom ${(ch.niche || "mixed") === "custom" ? "" : "hidden"}">
+        <label>Describe your custom niche</label>
+        <input class="ch-custom-niche" type="text" value="${esc(ch.custom_niche)}" placeholder="e.g. space facts and astronomy mysteries for teens">
+      </div>
+      <details class="adv"><summary>Advanced</summary>
+        <div class="ch-grid">
+          <div class="field"><label>Script provider</label><select class="ch-script">${options(scriptOpts, ch.script_provider || "")}</select></div>
+          <div class="field"><label>Image provider</label><select class="ch-image">${options(imageOpts, ch.image_provider || "")}</select></div>
+        </div>
+        <label class="check ${ch.youtube ? "" : "hidden"}"><input type="checkbox" class="ch-kids" ${ch.made_for_kids ? "checked" : ""}>
+          Made for kids (required by YouTube if your audience is children)</label>
+        <div class="field ${ch.youtube ? "" : "hidden"}" style="margin-top:8px">
+          <label>OAuth client_secret.json (for this channel)</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-secret-input" accept=".json" style="flex:1">
+            <button class="btn ch-secret-upload">Upload</button>
+            <button class="btn btn-danger ch-secret-del ${ch.client_secret_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-secret-status hint small">${ch.client_secret_file ? "✓ JSON uploaded" : "Using global JSON"}</span>
+          </div>
+          <p class="hint small">Upload a separate Google OAuth client_secret.json for this channel.</p>
+        </div>
+      </details>
+      <details class="adv">
+        <summary>Video editing</summary>
+        <div class="field">
+          <label>Watermark text</label>
+          <input type="text" class="ch-watermark" value="${esc(ch.watermark_text || "")}" placeholder="e.g. My Channel Name">
+          <p class="hint small">Text shown at bottom-right of every video. Leave empty for no watermark.</p>
+        </div>
+        <div class="field">
+          <label>Custom thumbnail</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-thumb-input" accept="image/*" style="flex:1">
+            <button class="btn ch-thumb-upload">Upload</button>
+            <button class="btn btn-danger ch-thumb-del ${ch.thumbnail_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-thumb-status hint small">${ch.thumbnail_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">1280×720 recommended. Used when uploading to YouTube.</p>
+        </div>
+        <div class="field">
+          <label>Intro clip</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-intro-input" accept="video/*" style="flex:1">
+            <button class="btn ch-intro-upload">Upload</button>
+            <button class="btn btn-danger ch-intro-del ${ch.intro_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-intro-status hint small">${ch.intro_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">Short MP4 clip played before each video (1-3 seconds).</p>
+        </div>
+        <div class="field">
+          <label>Outro clip</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-outro-input" accept="video/*" style="flex:1">
+            <button class="btn ch-outro-upload">Upload</button>
+            <button class="btn btn-danger ch-outro-del ${ch.outro_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-outro-status hint small">${ch.outro_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">Short MP4 clip played after each video (1-3 seconds).</p>
+        </div>
+        <button class="btn ch-save-watermark">Save watermark</button>
+      </details>
+      <div class="ch-actions">
+        <button class="btn btn-primary ch-save">Save</button>
+        <button class="btn ch-gen">Generate now</button>
+        <button class="btn ch-dup" title="Duplicate this channel with same settings, then change niche">⧉ Duplicate</button>
+        <button class="btn ch-connect">${ch.youtube ? (ch.connected ? "Re-sign in" : "Sign in to YouTube") : "Connect YouTube"}</button>
+        <button class="btn btn-danger ch-del">Delete</button>
+      </div>
+      <p class="ch-msg hint"></p>`;
+    const q = (sel) => card.querySelector(sel);
+    const msg = q(".ch-msg");
+    q(".ch-niche").onchange = () => {
+      q(".ch-custom").classList.toggle("hidden", q(".ch-niche").value !== "custom");
+    };
+    q(".ch-save").onclick = async () => {
+      const niche = q(".ch-niche").value;
+      const res = await API.post(`/api/channels/${ch.id}`, {
+        name: q(".ch-name").value, enabled: q(".ch-enabled").checked,
+        niche: niche,
+        custom_niche: q(".ch-custom-niche").value,
+        language: q(".ch-language").value,
+        privacy: q(".ch-privacy").value,
+        made_for_kids: q(".ch-kids").checked,
+        script_provider: q(".ch-script").value,
+        image_provider: q(".ch-image").value,
+        length: "long",
+        daily_video_count: parseInt(q(".ch-daily").value, 10) || 1,
+        scenes: parseInt(q(".ch-scenes").value, 10) || 12,
+        voice: q(".ch-voice").value,
+        custom_instruction: q(".ch-custom-instruction").value,
+      });
+      flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
+      longChannelSig = ""; refreshStatus();
+    };
+    q(".ch-gen").onclick = async () => {
+      const res = await API.post("/api/generate", { channel_id: ch.id });
+      flash(msg, res.ok ? (res.queued ? "Queued — starts after the current video." : "Started — watch the log.") : `✗ ${res.error}`);
+      refreshStatus();
+    };
+    q(".ch-dup").onclick = async () => {
+      const res = await API.post(`/api/channels/${ch.id}/duplicate`);
+      flash(msg, res.ok ? `✓ Duplicated as "${res.name}" — change niche and enable` : `✗ ${res.error}`);
+      longChannelSig = ""; refreshAll();
+    };
+    q(".ch-connect").onclick = async () => {
+      const pop = window.open("", "_blank", "width=520,height=680");
+      if (!pop) { flash(msg, "Popup blocked — please allow popups for this site and try again."); return; }
+      const res = await API.post(`/api/channels/${ch.id}/connect`);
+      if (!res.ok) { pop.close(); flash(msg, `✗ ${res.error}`); return; }
+      pop.location.href = res.auth_url;
+      pop.focus();
+      oauthDialog(ch.id, res, msg, pop);
+    };
+    q(".ch-del").onclick = async () => {
+      if (!confirm(`Delete channel "${ch.name}"? Its videos stay in app/output.`)) return;
+      await API.del(`/api/channels/${ch.id}`);
+      longChannelSig = ""; refreshAll();
+    };
+    const secretInput = q(".ch-secret-input");
+    const secretUpload = q(".ch-secret-upload");
+    const secretDel = q(".ch-secret-del");
+    const secretStatus = q(".ch-secret-status");
+    if (secretUpload) {
+      secretUpload.onclick = async () => {
+        const f = secretInput.files[0];
+        if (!f) { flash(msg, "Pick a client_secret.json file first."); return; }
+        secretUpload.disabled = true;
+        const res = await API.post(`/api/channels/${ch.id}/client-secret`, { content: await f.text() });
+        secretUpload.disabled = false;
+        if (res.ok) {
+          secretDel.classList.remove("hidden");
+          secretStatus.textContent = "✓ JSON uploaded";
+          flash(msg, "✓ client_secret.json saved for this channel");
+        } else flash(msg, `✗ ${res.error}`);
+      };
+    }
+    if (secretDel) {
+      secretDel.onclick = async () => {
+        if (!confirm("Remove the JSON file for this channel? It will use the global JSON again.")) return;
+        const res = await API.del(`/api/channels/${ch.id}/client-secret`);
+        if (res.ok) {
+          secretDel.classList.add("hidden");
+          secretStatus.textContent = "Using global JSON";
+          flash(msg, "✓ JSON removed — using global setting");
+        } else flash(msg, `✗ ${res.error}`);
+      };
+    }
+    const saveWatermark = q(".ch-save-watermark");
+    if (saveWatermark) {
+      saveWatermark.onclick = async () => {
+        const res = await API.post(`/api/channels/${ch.id}/video-edit`, { watermark_text: q(".ch-watermark").value });
+        flash(msg, res.ok ? "✓ Watermark saved" : `✗ ${res.error}`);
+      };
+    }
+    const uploadAsset = async (type, inputEl, uploadBtn, delBtn, statusEl) => {
+      const f = inputEl.files[0];
+      if (!f) { flash(msg, "Pick a file first."); return; }
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = "Uploading…";
+      try {
+        const formData = new FormData();
+        formData.append("type", type);
+        formData.append("file", f);
+        const res = await API.postForm(`/api/channels/${ch.id}/upload-asset`, formData);
+        if (res.ok) {
+          delBtn.classList.remove("hidden");
+          statusEl.textContent = "✓ Uploaded";
+          flash(msg, `✓ ${type} uploaded`);
+        } else flash(msg, `✗ ${res.error}`);
+      } finally {
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "Upload";
+      }
+    };
+    const deleteAsset = async (type, delBtn, statusEl) => {
+      if (!confirm(`Remove the ${type}?`)) return;
+      const res = await API.del(`/api/channels/${ch.id}/asset/${type}`);
+      if (res.ok) {
+        delBtn.classList.add("hidden");
+        statusEl.textContent = "None";
+        flash(msg, `✓ ${type} removed`);
+      } else flash(msg, `✗ ${res.error}`);
+    };
+    const thumbUpload = q(".ch-thumb-upload");
+    if (thumbUpload) thumbUpload.onclick = () => uploadAsset("thumbnail", q(".ch-thumb-input"), thumbUpload, q(".ch-thumb-del"), q(".ch-thumb-status"));
+    const thumbDel = q(".ch-thumb-del");
+    if (thumbDel) thumbDel.onclick = () => deleteAsset("thumbnail", thumbDel, q(".ch-thumb-status"));
+    const introUpload = q(".ch-intro-upload");
+    if (introUpload) introUpload.onclick = () => uploadAsset("intro", q(".ch-intro-input"), introUpload, q(".ch-intro-del"), q(".ch-intro-status"));
+    const introDel = q(".ch-intro-del");
+    if (introDel) introDel.onclick = () => deleteAsset("intro", introDel, q(".ch-intro-status"));
+    const outroUpload = q(".ch-outro-upload");
+    if (outroUpload) outroUpload.onclick = () => uploadAsset("outro", q(".ch-outro-input"), outroUpload, q(".ch-outro-del"), q(".ch-outro-status"));
+    const outroDel = q(".ch-outro-del");
+    if (outroDel) outroDel.onclick = () => deleteAsset("outro", outroDel, q(".ch-outro-status"));
+    box.appendChild(card);
+  });
+}
+
+$("addLongChannel").onclick = async () => {
+  const name = $("newLongChannelName").value.trim();
+  if (!name) { flash($("longChannelMsg"), "Type a channel name first."); return; }
+  const youtube = $("newLongChannelType").value === "yt";
+  const pop = youtube ? window.open("", "_blank", "width=520,height=680") : null;
+  if (youtube && !pop) { flash($("longChannelMsg"), "Popup blocked — allow popups and try again."); return; }
+  const res = await API.post("/api/channels", { name, youtube, is_long_video: true });
+  if (!res.ok) { if (pop) pop.close(); flash($("longChannelMsg"), `✗ ${res.error}`, 10000); return; }
+  $("newLongChannelName").value = "";
+  longChannelSig = "";
+  if (youtube) {
+    pop.location.href = res.auth_url;
+    pop.focus();
+    oauthDialog(res.id, res, $("longChannelMsg"), pop);
+  } else flash($("longChannelMsg"), "✓ Channel added — set its niche, scenes, and schedule above.");
   refreshAll();
 };
 
@@ -1024,6 +1317,7 @@ async function refreshStatus() {
     renderKeyList($("keyList"), s.keys || []);
     renderAi(s);
     renderChannels(s);
+    renderLongVideoChannels(s);
     renderQuotaSummary(s);
     renderQueue(s);
     renderDrive(s);

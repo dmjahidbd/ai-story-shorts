@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AI Story Studio</title>
 <link href="https://api.fontshare.com/v2/css?f[]=clash-display@400,500,600&f[]=satoshi@300,400,500,700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=20">
+<link rel="stylesheet" href="/static/style.css?v=22">
 </head>
 <body>
 
@@ -260,7 +260,25 @@
 <section class="main-section">
   <div class="section-header">
     <h2>🎬 Long Video Generation</h2>
-    <p class="hint">Create long-form videos with parallel scene generation. Multiple scenes process simultaneously using different AI providers to avoid rate limits.</p>
+    <p class="hint">Manage long-form video channels. Each channel generates videos with parallel scenes for faster production.</p>
+  </div>
+
+  <!-- Long Video Channels List -->
+  <div class="card card-channels">
+    <div class="card-header-row">
+      <h3>Long Video Channels</h3>
+      <div class="key-add add-channel">
+        <input id="newLongChannelName" type="text" placeholder="New channel name">
+        <select id="newLongChannelType">
+          <option value="yt">YouTube channel</option>
+          <option value="local">Save on Mac only</option>
+        </select>
+        <button id="addLongChannel" class="btn btn-primary">+ Add channel</button>
+      </div>
+    </div>
+    <p class="hint">Each long video channel has its own niche, scenes, voice and schedule. All scenes generate in parallel.</p>
+    <div id="longChannelCards"></div>
+    <p id="longChannelMsg" class="hint"></p>
   </div>
 
   <!-- Batch Job Creator -->
@@ -488,6 +506,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=20"></script>
+<script src="/static/app.js?v=22"></script>
 </body>
 </html>

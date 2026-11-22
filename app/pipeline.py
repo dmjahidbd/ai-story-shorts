@@ -1158,7 +1158,7 @@ def pick_topic(cfg, state, mock):
     return niche, topics[0]
 
 
-def make_script(cfg, niche, topic, mock):
+def make_script(cfg, niche, topic, mock, custom_instruction=""):
     if mock:
         return {
             "title": "The Lost City of Atlantis",
@@ -1183,13 +1183,16 @@ def make_script(cfg, niche, topic, mock):
     n_scenes, secs = cfg.get("scene_count", 6), cfg.get("target_seconds", 45)
     total_words = int(secs * 2.5)
     per_scene = max(14, total_words // n_scenes + 4)
+    custom_part = ""
+    if custom_instruction:
+        custom_part = f" Additional instruction: {custom_instruction}. "
     prompt = (
         f"Write a YouTube Shorts script about: {topic}. Niche: {cfg['niche_prompts'][niche]}. "
         f"Write ALL narration, title and description in {LANG_NAMES.get(lang, 'English')}. "
         f"It must have exactly {n_scenes} scenes. Each scene narration is 1-2 short sentences "
         f"(maximum 12 words per sentence, maximum {per_scene} words per scene). The TOTAL narration across all "
         f"scenes must be about {total_words} words (about {secs} seconds read aloud). Scene 1 must be a "
-        f"shocking or curious hook; the last scene ends with a memorable final line. "
+        f"shocking or curious hook; the last scene ends with a memorable final line.{custom_part}"
         f"Each scene's \"image_prompt\" (always in English) "
         f"must describe a vertical 9:16 cinematic image for an AI image generator: subject, setting, "
         f"era, mood and lighting, with no text or words in it, in a consistent visual style across scenes. "
@@ -1263,6 +1266,12 @@ def main():
                     help="output folder name under output/")
     ap.add_argument("--channel", default="", help="channel id from channels.json")
     ap.add_argument("--topic", default="", help="custom topic (skips topic picking)")
+    ap.add_argument("--scenes", type=int, default=0,
+                    help="custom scene count (overrides length preset; 0 = use preset)")
+    ap.add_argument("--custom-instruction", default="",
+                    help="extra instruction appended to the script prompt")
+    ap.add_argument("--voice", default="",
+                    help="custom edge-tts voice (overrides language default)")
     args = ap.parse_args()
 
     cfg = load_config()
@@ -1279,6 +1288,17 @@ def main():
     if final_mp4.exists():
         print(f"ALREADY_DONE: {final_mp4}")
         return
+
+    # Apply custom scene count override (for batch jobs with long videos)
+    if args.scenes > 0:
+        cfg["scene_count"] = args.scenes
+        # Estimate target seconds: ~10 seconds per scene
+        cfg["target_seconds"] = args.scenes * 10
+        print(f"      custom scene count: {args.scenes} (~{cfg['target_seconds']}s video)")
+
+    # Apply custom voice override
+    if args.voice:
+        print(f"      custom voice: {args.voice}")
 
     # fail fast (before spending API quota) if there's no way to burn captions
     import render_backends
@@ -1302,7 +1322,7 @@ def main():
 
     write_progress(cid, "script", "Writing script...")
     print("[2/6] writing script ...")
-    script = make_script(cfg, niche, topic, args.mock)
+    script = make_script(cfg, niche, topic, args.mock, custom_instruction=args.custom_instruction)
     # tolerate Gemini key typos (e.g. "naration") and missing search queries
     for sc in script.get("scenes", []):
         if "narration" not in sc:
@@ -1311,51 +1331,90 @@ def main():
     save_json(out_dir / "script.json", script)
 
     num_scenes = len(script["scenes"])
-    write_progress(cid, "voiceover", "Generating voiceover...", total_scenes=num_scenes)
-    print("[3/6] generating voiceover ...")
     lang = cfg.get("language", "en")
-    voice = LANG_VOICES.get(lang, cfg.get("voice", "en-US-ChristopherNeural"))
-    scene_mp3s, scene_durs, scene_words = [], [], []
-    for i, sc in enumerate(script["scenes"]):
+    # Voice priority: --voice flag > channel config > language default
+    voice = args.voice or cfg.get("voice", LANG_VOICES.get(lang, "en-US-ChristopherNeural"))
+    vcfg = cfg["video"]
+    GAP = 0.15                                   # pause between scene narrations
+
+    # Parallel scene generation: voiceover, images, and scene videos all run concurrently
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+
+    def _gen_voiceover(i, sc):
         mp3 = out_dir / f"voice_{i}.mp3"
         bjson = out_dir / f"voice_{i}.words.json"
         make_tts(sc["narration"], voice, mp3, bjson)
         d = ffprobe_duration(mp3)
-        scene_mp3s.append(mp3); scene_durs.append(d)
-        scene_words.append(load_json(bjson, []))
-        write_progress(cid, "voiceover", f"Voiceover {i+1}/{num_scenes}", total_scenes=num_scenes, done_scenes=i+1)
-        print(f"      scene {i}: {d:.1f}s")
+        words = load_json(bjson, [])
+        print(f"      voiceover {i} done: {d:.1f}s")
+        return i, mp3, d, words
 
-    write_progress(cid, "images", "Generating images...", total_scenes=num_scenes)
-    print("[4/6] generating images ...")
-    image_sources = []
-    for i, sc in enumerate(script["scenes"]):
+    def _gen_image(i, sc):
         img = out_dir / f"img_{i}.png"
         if args.mock:
             placeholder_image(img, seed=i)
             src = "placeholder"
         else:
             src = get_visual(sc, img, cfg)
-        image_sources.append(src)
-        write_progress(cid, "images", f"Image {i+1}/{num_scenes}", total_scenes=num_scenes, done_scenes=i+1)
         print(f"      image {i} done ({src})")
+        return i, src
 
-    write_progress(cid, "video", "Assembling video...")
-    print("[5/6] assembling video ...")
-    GAP = 0.15                                   # pause between scene narrations
-    n = len(scene_mp3s)
+    def _gen_scene_video(i, img_path, dur):
+        sv = out_dir / f"scene_{i}.mp4"
+        xfade_val = 0  # calculated later
+        scene_video(img_path, dur, sv, vcfg, zoom_in=(i % 2 == 0),
+                    fade_in=(i == 0), fade_out=(i == num_scenes - 1))
+        print(f"      scene clip {i + 1} done")
+        return i, sv
+
+    # Phase 1: Generate all voiceovers in parallel
+    write_progress(cid, "voiceover", "Generating voiceover (parallel)...", total_scenes=num_scenes)
+    print(f"[3/6] generating voiceover (parallel, {num_scenes} scenes) ...")
+    scene_mp3s = [None] * num_scenes
+    scene_durs = [None] * num_scenes
+    scene_words = [None] * num_scenes
+    done_count = 0
+    with ThreadPoolExecutor(max_workers=min(10, num_scenes)) as executor:
+        futures = {executor.submit(_gen_voiceover, i, sc): i for i, sc in enumerate(script["scenes"])}
+        for fut in as_completed(futures):
+            i, mp3, d, words = fut.result()
+            scene_mp3s[i] = mp3
+            scene_durs[i] = d
+            scene_words[i] = words
+            done_count += 1
+            write_progress(cid, "voiceover", f"Voiceover {done_count}/{num_scenes}", total_scenes=num_scenes, done_scenes=done_count)
+
+    # Calculate slots and xfade before image/video generation
+    n = num_scenes
     slots = [d + (GAP if i < n - 1 else 0) for i, d in enumerate(scene_durs)]
-    vcfg = cfg["video"]
     xfade = float(vcfg.get("transition_seconds", 0.6))
     xfade = min(xfade, min(slots) / 2) if n > 1 else 0
-    scene_vids = []
-    for i in range(n):
-        sv = out_dir / f"scene_{i}.mp4"
-        clip = slots[i] + (xfade if i < n - 1 else 0)
-        scene_video(out_dir / f"img_{i}.png", clip, sv, vcfg, zoom_in=(i % 2 == 0),
-                    fade_in=(i == 0), fade_out=(i == n - 1))
-        scene_vids.append(sv)
-        print(f"      scene clip {i + 1}/{n} done")
+
+    # Phase 2: Generate all images in parallel
+    write_progress(cid, "images", "Generating images (parallel)...", total_scenes=num_scenes)
+    print(f"[4/6] generating images (parallel, {num_scenes} scenes) ...")
+    image_sources = [None] * num_scenes
+    done_count = 0
+    with ThreadPoolExecutor(max_workers=min(10, num_scenes)) as executor:
+        futures = {executor.submit(_gen_image, i, sc): i for i, sc in enumerate(script["scenes"])}
+        for fut in as_completed(futures):
+            i, src = fut.result()
+            image_sources[i] = src
+            done_count += 1
+            write_progress(cid, "images", f"Image {done_count}/{num_scenes}", total_scenes=num_scenes, done_scenes=done_count)
+
+    # Phase 3: Generate all scene videos in parallel
+    write_progress(cid, "video", "Assembling scene clips (parallel)...")
+    print(f"[5/6] assembling scene clips (parallel, {num_scenes} scenes) ...")
+    scene_vids = [None] * num_scenes
+    done_count = 0
+    with ThreadPoolExecutor(max_workers=min(6, num_scenes)) as executor:
+        futures = {executor.submit(_gen_scene_video, i, out_dir / f"img_{i}.png", slots[i]): i for i in range(n)}
+        for fut in as_completed(futures):
+            i, sv = fut.result()
+            scene_vids[i] = sv
+            done_count += 1
+            write_progress(cid, "video", f"Scene clip {done_count}/{num_scenes}", total_scenes=num_scenes, done_scenes=done_count)
     silent_video = out_dir / "video_noaudio.mp4"
     join_scenes(scene_vids, slots, xfade, silent_video, vcfg["fps"], vcfg.get("transition", "fade"))
 

@@ -194,6 +194,7 @@ CHANNEL_DEFAULTS = {
     "thumbnail_file": "",      # custom thumbnail filename
     "intro_file": "",          # intro clip filename
     "outro_file": "",          # outro clip filename
+    "type": "shorts",          # "shorts" or "long_video" — determines which page shows this channel
 }
 LENGTH_OPTIONS = {"short": "Short · ~30 s (6 scenes)", "medium": "Medium · ~45 s (9 scenes)",
                   "long": "Long · ~60 s (12 scenes)"}
@@ -1128,6 +1129,7 @@ def status():
         "daily_video_options": {str(i): f"{i} video{'s' if i > 1 else ''}/day" for i in range(1, 21)},
         "youtube_secret": CLIENT_SECRET.exists(),
         "drive_connected": drive_backup.is_connected(),
+        "batch_jobs": load_batch_jobs(),
     }
 
 
@@ -1224,6 +1226,7 @@ def del_key(key_id: str):
 class ChannelIn(BaseModel):
     name: str
     youtube: bool = True
+    is_long_video: bool = False
 
 
 class ChannelSettings(BaseModel):
@@ -1257,15 +1260,17 @@ def add_channel(c: ChannelIn, request: Request):
         return {"ok": False, "error": "upload client_secret.json first (Setup → YouTube)"}
     chs = load_channels()
     cid = uuid.uuid4().hex[:6]
+    ch_type = "long_video" if c.is_long_video else "shorts"
     base = dict(CHANNEL_DEFAULTS, **{k: v for k, v in (chs[0] if chs else {}).items()
                                      if k in ("language", "niche", "interval_minutes")})
     chs.append(dict(base, id=cid, name=c.name.strip() or f"Channel {len(chs) + 1}",
-                    youtube=c.youtube, token_file=f"token_{cid}.json" if c.youtube else None))
+                    youtube=c.youtube, token_file=f"token_{cid}.json" if c.youtube else None,
+                    type=ch_type))
     save_channels(chs)
     if c.youtube:
-        S.log(f"adding channel '{c.name}' — finish the Google sign-in in your browser")
+        S.log(f"adding channel '{c.name}' ({ch_type}) — finish the Google sign-in in your browser")
         return dict(start_oauth(cid, request), id=cid)
-    S.log(f"added local channel '{c.name}' (videos stay on this computer)")
+    S.log(f"added local channel '{c.name}' ({ch_type}) (videos stay on this computer)")
     return {"ok": True, "id": cid}
 
 
@@ -1638,6 +1643,14 @@ def duplicate_channel(cid: str):
         "image_provider": ch.get("image_provider", ""),
         "length": ch.get("length", "long"),
         "daily_video_count": ch.get("daily_video_count", 1),
+        "type": ch.get("type", "shorts"),  # preserve channel type
+        "scenes": ch.get("scenes", 12),
+        "voice": ch.get("voice", ""),
+        "custom_instruction": ch.get("custom_instruction", ""),
+        "watermark_text": ch.get("watermark_text", ""),
+        "thumbnail_file": ch.get("thumbnail_file", ""),
+        "intro_file": ch.get("intro_file", ""),
+        "outro_file": ch.get("outro_file", ""),
         "token_file": None,  # new channel needs its own YouTube sign-in
     }
     chs.append(dup)
@@ -1707,76 +1720,187 @@ def resume():
     return {"ok": True, "previous_reason": reason}
 
 
-class BatchGenerateIn(BaseModel):
+# ---------------------------------------------------------------- Batch Jobs
+
+BATCH_JOBS_FILE = ROOT / "batch_jobs.json"
+
+
+class BatchJobIn(BaseModel):
     channel_id: str = ""
-    count: int = 3
+    niche: str = "history_disasters"
+    custom_niche: str = ""
+    scenes: int = 12
+    voice: str = ""
+    instruction: str = ""
+    count: int = 1
+    daily_limit: int = 5
+    privacy: str = "public"
+    made_for_kids: bool = False
 
 
-class BatchTopicsIn(BaseModel):
-    channel_id: str = ""
-    topics: str = ""  # newline-separated topics
+def load_batch_jobs():
+    return load_json(BATCH_JOBS_FILE, [])
 
 
-@app.post("/api/batch-generate")
-def batch_generate(b: BatchGenerateIn = BatchGenerateIn()):
-    """Queue N videos for a channel ahead of schedule."""
+def save_batch_jobs(jobs):
+    save_json(BATCH_JOBS_FILE, jobs)
+
+
+@app.post("/api/batch-jobs")
+def create_batch_job(b: BatchJobIn = BatchJobIn()):
+    """Create a new batch job with custom settings."""
     ch = get_channel(b.channel_id)
     if not ch:
         return {"ok": False, "error": "unknown channel"}
     if not ch.get("enabled"):
         return {"ok": False, "error": "channel is disabled"}
-    count = min(max(1, b.count), 20)
-    daily = max(1, ch.get("daily_video_count", 1))
-    today_key = _today_key(ch["id"])
-    uploaded = daily_counts.get(today_key, 0)
-    pending = _get_pending_for_channel(ch["id"])
-    total = uploaded + pending
-    can_add = max(0, daily - total)
-    if can_add == 0:
-        return {"ok": False, "error": f"daily quota reached ({daily}/{daily}) for today"}
-    actual = min(count, can_add)
-    queued = 0
-    for i in range(actual):
-        if enqueue(ch["id"], f"batch-{i+1}"):
-            queued += 1
-    S.log(f"batch generate: queued {queued} video(s) for '{ch['name']}'")
-    return {"ok": True, "queued": queued, "daily_remaining": can_add}
+
+    job_id = str(uuid.uuid4())[:8]
+    job = {
+        "job_id": job_id,
+        "channel_id": b.channel_id,
+        "niche": b.niche,
+        "custom_niche": b.custom_niche,
+        "scenes": min(max(3, b.scenes), 200),
+        "voice": b.voice,
+        "instruction": b.instruction,
+        "count": min(max(1, b.count), 50),
+        "daily_limit": min(max(1, b.daily_limit), 50),
+        "privacy": b.privacy,
+        "made_for_kids": b.made_for_kids,
+        "status": "pending",
+        "done": 0,
+        "total": min(max(1, b.count), 50),
+        "current_video": "",
+        "error": "",
+        "created_at": time.time(),
+    }
+    jobs = load_batch_jobs()
+    jobs.append(job)
+    save_batch_jobs(jobs)
+    S.log(f"batch job created: {job_id} for '{ch['name']}' ({b.count} videos, {b.scenes} scenes)")
+    return {"ok": True, "job_id": job_id}
 
 
-@app.post("/api/batch-topics")
-def batch_topics(b: BatchTopicsIn = BatchTopicsIn()):
-    """Queue videos for custom topics (one per line)."""
-    ch = get_channel(b.channel_id)
-    if not ch:
-        return {"ok": False, "error": "unknown channel"}
-    if not ch.get("enabled"):
-        return {"ok": False, "error": "channel is disabled"}
-    # Parse topics from textarea
-    topic_list = [t.strip() for t in b.topics.split("\n") if t.strip()]
-    if not topic_list:
-        return {"ok": False, "error": "no topics provided"}
-    daily = max(1, ch.get("daily_video_count", 1))
-    today_key = _today_key(ch["id"])
-    uploaded = daily_counts.get(today_key, 0)
-    pending = _get_pending_for_channel(ch["id"])
-    total = uploaded + pending
-    can_add = max(0, daily - total)
-    if can_add == 0:
-        return {"ok": False, "error": f"daily quota reached ({daily}/{daily}) for today"}
-    actual_topics = topic_list[:can_add]
-    # Store topics in a batch topics file for the pipeline to consume
-    batch_file = ROOT / f"batch_topics_{ch['id']}.json"
-    existing = load_json(batch_file, [])
-    for topic in actual_topics:
-        existing.append({"topic": topic, "channel_id": ch["id"]})
-    save_json(batch_file, existing)
-    # Enqueue the channel for each topic
-    queued = 0
-    for topic in actual_topics:
-        if enqueue(ch["id"], f"topic:{topic}"):
-            queued += 1
-    S.log(f"batch topics: queued {queued} topic(s) for '{ch['name']}'")
-    return {"ok": True, "queued": queued, "topics": len(actual_topics), "daily_remaining": can_add}
+@app.get("/api/batch-jobs")
+def list_batch_jobs():
+    """List all batch jobs."""
+    jobs = load_batch_jobs()
+    # Clean up old done jobs (keep last 20)
+    done = [j for j in jobs if j["status"] in ("done", "failed", "cancelled")]
+    if len(done) > 20:
+        jobs = [j for j in jobs if j["status"] not in ("done", "failed", "cancelled")] + done[-20:]
+    return {"ok": True, "jobs": jobs}
+
+
+@app.delete("/api/batch-jobs/{job_id}")
+def cancel_batch_job(job_id: str):
+    """Cancel a batch job."""
+    jobs = load_batch_jobs()
+    for j in jobs:
+        if j["job_id"] == job_id:
+            if j["status"] in ("done", "failed", "cancelled"):
+                return {"ok": False, "error": "job already finished"}
+            j["status"] = "cancelled"
+            j["error"] = "Cancelled by user"
+            save_batch_jobs(jobs)
+            S.log(f"batch job cancelled: {job_id}")
+            return {"ok": True}
+    return {"ok": False, "error": "job not found"}
+
+
+def batch_worker_loop():
+    """Background worker that processes batch jobs."""
+    while True:
+        try:
+            jobs = load_batch_jobs()
+            active = [j for j in jobs if j["status"] in ("pending", "running")]
+            if not active and not S.proc:
+                time.sleep(5)
+                continue
+
+            # Check if a pipeline is currently running for a batch job
+            if S.proc and S.batch_job_id:
+                job = next((j for j in jobs if j["job_id"] == S.batch_job_id), None)
+                if job and S.proc.poll() is not None:
+                    # Pipeline finished
+                    ret = S.proc.returncode
+                    if ret == 0:
+                        job["done"] += 1
+                        job["current_video"] = ""
+                        if job["done"] >= job["total"]:
+                            job["status"] = "done"
+                        else:
+                            job["status"] = "pending"
+                    else:
+                        job["status"] = "failed"
+                        job["error"] = f"Pipeline exited with code {ret}"
+                    save_batch_jobs(jobs)
+                    S.proc = None
+                    S.batch_job_id = None
+                    S.log(f"batch job {S.batch_job_id or 'unknown'} pipeline finished (exit {ret})")
+                time.sleep(5)
+                continue
+
+            # Find next pending job
+            next_job = None
+            for j in active:
+                if j["status"] == "pending":
+                    next_job = j
+                    break
+
+            if next_job:
+                ch = get_channel(next_job["channel_id"])
+                if not ch:
+                    next_job["status"] = "failed"
+                    next_job["error"] = "Channel not found"
+                    save_batch_jobs(jobs)
+                    continue
+
+                # Check daily limit
+                today_key = _today_key(next_job["channel_id"])
+                uploaded = daily_counts.get(today_key, 0)
+                if uploaded >= next_job["daily_limit"]:
+                    next_job["status"] = "paused"
+                    next_job["error"] = f"Daily limit reached ({next_job['daily_limit']}/{next_job['daily_limit']})"
+                    save_batch_jobs(jobs)
+                    time.sleep(60)
+                    continue
+
+                # Start pipeline
+                next_job["status"] = "running"
+                folder = datetime.now().strftime("%Y-%m-%d") + f"_batch_{next_job['job_id']}_{next_job['done']}"
+                next_job["current_video"] = f"Generating video {next_job['done'] + 1}/{next_job['total']}..."
+                save_batch_jobs(jobs)
+                S.batch_job_id = next_job["job_id"]
+
+                cmd = [sys.executable, "-u", str(ROOT / "pipeline.py"),
+                       "--channel", next_job["channel_id"], "--date", folder]
+                if next_job["scenes"] > 0:
+                    cmd.extend(["--scenes", str(next_job["scenes"])])
+                if next_job["voice"]:
+                    cmd.extend(["--voice", next_job["voice"]])
+                if next_job["instruction"]:
+                    cmd.extend(["--custom-instruction", next_job["instruction"]])
+
+                env = os.environ.copy()
+                env.pop("GEMINI_KEYS", None)
+                S.proc = subprocess.Popen(cmd, cwd=str(ROOT), env=env,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                S.log(f"batch job {next_job['job_id']}: starting pipeline for video {next_job['done'] + 1}")
+                for line in S.proc.stdout:
+                    line = line.rstrip()
+                    if line and "HTTPS proxies" not in line:
+                        S.log(f"      {line}")
+            else:
+                time.sleep(5)
+        except Exception as e:
+            S.log(f"batch worker error: {e}")
+            time.sleep(10)
+
+
+# Initialize batch_job_id tracking
+S.batch_job_id = None
 
 
 @app.get("/api/videos")
@@ -1992,6 +2116,7 @@ def _start():
         S.log("reset stale schedule entries — generation will start immediately")
     threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
+    threading.Thread(target=batch_worker_loop, daemon=True).start()
     S.log("studio backend started" + (" (login required)" if AUTH_HASH else " — open http://localhost:8000"))
 
 
