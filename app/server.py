@@ -1433,7 +1433,12 @@ def set_channel_fb_page(cid: str, req: FbPageIn):
     if not ch:
         return {"ok": False, "error": "Channel not found"}
     ch["fb_page_id"] = req.fb_page_id
-    save_config()
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            c["fb_page_id"] = req.fb_page_id
+            break
+    save_channels(chs)
     return {"ok": True}
 
 
