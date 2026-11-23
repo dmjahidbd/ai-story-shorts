@@ -1825,10 +1825,10 @@ def get_meta_oauth_url(platform):
     if not app_id:
         return None
     redirect_uri = f"{os.environ.get('APP_BASE_URL', 'https://studio.dhakaexpressbd.net')}/meta/oauth2callback"
-    # Updated Jan 2025: use instagram_business_* scopes (old scopes deprecated by Meta)
-    scope = "instagram_business_basic,instagram_business_content_publish"
+    # Facebook Login for Business scopes — works with standard 'Instagram Graph API' product
+    scope = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,pages_manage_posts"
     if platform == "facebook":
-        scope = "instagram_business_basic,instagram_business_content_publish"
+        scope = "instagram_basic,instagram_content_publish,pages_show_list,pages_read_engagement,pages_manage_posts"
     state = uuid.uuid4().hex
     S._meta_state = state  # store for callback verification
     return (f"https://www.facebook.com/v18.0/dialog/oauth"
