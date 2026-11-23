@@ -77,6 +77,32 @@ h2 { font-size: 0.95rem; font-weight: 500; text-transform: uppercase; letter-spa
 .small { font-size: 0.78rem; }
 .hidden { display: none !important; }
 
+/* Social icon buttons */
+.social-icon-btn {
+  background: transparent;
+  border: 2px solid var(--border);
+  border-radius: 6px;
+  padding: 4px;
+  cursor: pointer;
+  color: var(--muted);
+  transition: all 0.2s;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.social-icon-btn:hover:not(:disabled) {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.social-icon-btn.connected {
+  border-color: var(--gold);
+  color: var(--gold);
+}
+.social-icon-btn:disabled {
+  opacity: 0.3;
+  cursor: not-allowed;
+}
+
 /* ---- global run/pause buttons ---- */
 .btn-run {
   background: var(--green) !important; border-color: var(--green) !important; color: #141410 !important;

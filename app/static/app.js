@@ -580,28 +580,22 @@ function renderChannels(s) {
       <details class="adv">
         <summary>Social media</summary>
         <p class="hint small">After YouTube upload, videos are auto-posted to connected platforms.</p>
-        <div class="field">
-          <label>Instagram Reels</label>
-          <div class="row" style="gap:8px;align-items:center">
-            <label class="check"><input type="checkbox" class="ch-post-ig" ${ch.post_to_instagram ? "checked" : ""}> Post after YouTube upload</label>
-            <span class="meta-ig-status hint small">${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? '✓ Connected' : 'Not connected'}</span>
-          </div>
-          <div class="row" style="gap:8px;margin-top:4px">
-            <button class="btn btn-small ch-meta-connect">Connect Instagram</button>
-            <button class="btn btn-danger btn-small ch-meta-disconnect ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? '' : 'hidden'}">Disconnect</button>
-          </div>
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="muted small">Post to:</span>
+          <button class="social-icon-btn ch-social-fb ${ch.fb_page_id ? 'connected' : ''}" title="Select Facebook Page">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.fb_page_id ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>
+          </button>
+          <select class="ch-fb-page" style="flex:1;min-width:120px;">
+            <option value="">— Page —</option>
+            ${status.social_media && status.social_media.facebook ? status.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
+          </select>
+          <button class="social-icon-btn ch-social-ig ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'connected' : ''}" title="Connect Instagram">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+          </button>
+          <button class="social-icon-btn ch-social-tt" disabled title="TikTok coming soon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
+          </button>
         </div>
-        <div class="field">
-          <label>Facebook Page</label>
-          <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
-            <label class="check"><input type="checkbox" class="ch-post-fb" ${ch.post_to_facebook ? "checked" : ""}> Post after YouTube upload</label>
-            <select class="ch-fb-page" style="flex:1;min-width:150px;">
-              <option value="">— Select Facebook Page —</option>
-              ${status.social_media && status.social_media.facebook ? status.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
-            </select>
-          </div>
-        </div>
-        <p class="hint small">Connect once — it links both Instagram and Facebook. Set up Meta App ID in Settings first.</p>
       </details>
       <div class="ch-actions">
         <button class="btn btn-primary ch-save">Save</button>
@@ -613,47 +607,47 @@ function renderChannels(s) {
       <p class="ch-msg hint"></p>`;
     const q = (sel) => card.querySelector(sel);
     const msg = q(".ch-msg");
-    // Social media handlers
-    const chId = ch.id;
-    const metaConnectBtn = q(".ch-meta-connect");
-    const metaDisconnectBtn = q(".ch-meta-disconnect");
-    if (metaConnectBtn) {
-      metaConnectBtn.onclick = async () => {
+    // Facebook Page selector
+    const fbPageSelect = q(".ch-fb-page");
+    if (fbPageSelect) {
+      fbPageSelect.onchange = async () => {
+        const res = await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageSelect.value });
+        if (res.ok) {
+          flash(msg, fbPageSelect.value ? "✓ Facebook Page selected" : "✓ Facebook Page cleared");
+          const fbBtn = q(".ch-social-fb");
+          if (fbBtn) {
+            fbBtn.classList.toggle('connected', !!fbPageSelect.value);
+            fbBtn.querySelector('svg').setAttribute('fill', fbPageSelect.value ? 'currentColor' : 'none');
+          }
+        } else flash(msg, `✗ ${res.error}`);
+      };
+    }
+    // Instagram connect button
+    const igBtn = q(".ch-social-ig");
+    if (igBtn) {
+      igBtn.onclick = async () => {
         try {
-          const r = await API.post(`/api/channels/${chId}/meta/connect`);
-          if (!r.ok) { msg.textContent = r.error || "Failed"; return; }
-          msg.textContent = "";
-          const pop = window.open(r.auth_url, 'meta-signin', 'width=520,height=680,menubar=no,toolbar=no,location=no');
-          if (!pop || pop.closed) { msg.textContent = "Popup blocked — allow popups for this site."; return; }
+          const r = await API.post(`/api/channels/${ch.id}/meta/connect`);
+          if (!r.ok) { flash(msg, r.error || "Failed"); return; }
+          const pop = window.open(r.auth_url, 'meta-signin-' + Date.now(), 'width=520,height=680,menubar=no,toolbar=no,location=no');
+          if (!pop || pop.closed) { flash(msg, "Popup blocked"); return; }
           let attempts = 0;
           const poll = setInterval(async () => {
             attempts++;
             try {
               const st = await API.get("/api/status");
-              const chData = (st.channels || []).find(c => c.id === chId);
+              const chData = (st.channels || []).find(c => c.id === ch.id);
               if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
-                clearInterval(poll); pop.close(); refresh();
+                clearInterval(poll);
+                igBtn.classList.add('connected');
+                igBtn.querySelector('svg').setAttribute('fill', 'currentColor');
+                refresh();
               }
             } catch(e) {}
-            if (pop && pop.closed) {
-              try {
-                const st = await API.get("/api/status");
-                const chData = (st.channels || []).find(c => c.id === chId);
-                if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
-                  clearInterval(poll); refresh();
-                } else { msg.textContent = "Sign-in cancelled."; clearInterval(poll); }
-              } catch(e) { clearInterval(poll); }
-            }
-            if (attempts >= 120) { clearInterval(poll); msg.textContent = "Timeout — try again."; }
+            if (pop && pop.closed) { clearInterval(poll); }
+            if (attempts >= 120) { clearInterval(poll); flash(msg, "Timeout"); }
           }, 1000);
-        } catch(e) { msg.textContent = "Error: " + e.message; }
-      };
-    }
-    if (metaDisconnectBtn) {
-      metaDisconnectBtn.onclick = async () => {
-        if (!confirm("Disconnect Instagram & Facebook from this channel?")) return;
-        try { await API.post(`/api/channels/${chId}/meta/disconnect`); refresh(); }
-        catch(e) { msg.textContent = "Error: " + e.message; }
+        } catch(e) { flash(msg, "Error: " + e.message); }
       };
     }
     q(".ch-niche").onchange = () => {
@@ -672,8 +666,6 @@ function renderChannels(s) {
         image_provider: q(".ch-image").value,
         length: q(".ch-length").value,
         daily_video_count: parseInt(q(".ch-daily").value, 10) || 1,
-        post_to_instagram: q(".ch-post-ig") ? q(".ch-post-ig").checked : false,
-        post_to_facebook: q(".ch-post-fb") ? q(".ch-post-fb").checked : false,
       });
       flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
       channelSig = ""; refreshStatus();
@@ -980,28 +972,22 @@ function renderLongVideoChannels(s) {
       <details class="adv">
         <summary>Social media</summary>
         <p class="hint small">After YouTube upload, videos are auto-posted to connected platforms.</p>
-        <div class="field">
-          <label>Instagram Reels</label>
-          <div class="row" style="gap:8px;align-items:center">
-            <label class="check"><input type="checkbox" class="ch-post-ig" ${ch.post_to_instagram ? "checked" : ""}> Post after YouTube upload</label>
-            <span class="meta-ig-status hint small">${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? '✓ Connected' : 'Not connected'}</span>
-          </div>
-          <div class="row" style="gap:8px;margin-top:4px">
-            <button class="btn btn-small ch-meta-connect">Connect Instagram</button>
-            <button class="btn btn-danger btn-small ch-meta-disconnect ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? '' : 'hidden'}">Disconnect</button>
-          </div>
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="muted small">Post to:</span>
+          <button class="social-icon-btn ch-social-fb ${ch.fb_page_id ? 'connected' : ''}" title="Select Facebook Page">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.fb_page_id ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>
+          </button>
+          <select class="ch-fb-page" style="flex:1;min-width:120px;">
+            <option value="">— Page —</option>
+            ${status.social_media && status.social_media.facebook ? status.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
+          </select>
+          <button class="social-icon-btn ch-social-ig ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'connected' : ''}" title="Connect Instagram">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+          </button>
+          <button class="social-icon-btn ch-social-tt" disabled title="TikTok coming soon">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
+          </button>
         </div>
-        <div class="field">
-          <label>Facebook Page</label>
-          <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
-            <label class="check"><input type="checkbox" class="ch-post-fb" ${ch.post_to_facebook ? "checked" : ""}> Post after YouTube upload</label>
-            <select class="ch-fb-page" style="flex:1;min-width:150px;">
-              <option value="">— Select Facebook Page —</option>
-              ${status.social_media && status.social_media.facebook ? status.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
-            </select>
-          </div>
-        </div>
-        <p class="hint small">Connect once — it links both Instagram and Facebook. Set up Meta App ID in Settings first.</p>
       </details>
       <div class="ch-actions">
         <button class="btn btn-primary ch-save">Save</button>
@@ -1013,47 +999,47 @@ function renderLongVideoChannels(s) {
       <p class="ch-msg hint"></p>`;
     const q = (sel) => card.querySelector(sel);
     const msg = q(".ch-msg");
-    // Social media handlers
-    const chId = ch.id;
-    const metaConnectBtn = q(".ch-meta-connect");
-    const metaDisconnectBtn = q(".ch-meta-disconnect");
-    if (metaConnectBtn) {
-      metaConnectBtn.onclick = async () => {
+    // Facebook Page selector
+    const fbPageSelect = q(".ch-fb-page");
+    if (fbPageSelect) {
+      fbPageSelect.onchange = async () => {
+        const res = await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageSelect.value });
+        if (res.ok) {
+          flash(msg, fbPageSelect.value ? "✓ Facebook Page selected" : "✓ Facebook Page cleared");
+          const fbBtn = q(".ch-social-fb");
+          if (fbBtn) {
+            fbBtn.classList.toggle('connected', !!fbPageSelect.value);
+            fbBtn.querySelector('svg').setAttribute('fill', fbPageSelect.value ? 'currentColor' : 'none');
+          }
+        } else flash(msg, `✗ ${res.error}`);
+      };
+    }
+    // Instagram connect button
+    const igBtn = q(".ch-social-ig");
+    if (igBtn) {
+      igBtn.onclick = async () => {
         try {
-          const r = await API.post(`/api/channels/${chId}/meta/connect`);
-          if (!r.ok) { msg.textContent = r.error || "Failed"; return; }
-          msg.textContent = "";
-          const pop = window.open(r.auth_url, 'meta-signin', 'width=520,height=680,menubar=no,toolbar=no,location=no');
-          if (!pop || pop.closed) { msg.textContent = "Popup blocked — allow popups for this site."; return; }
+          const r = await API.post(`/api/channels/${ch.id}/meta/connect`);
+          if (!r.ok) { flash(msg, r.error || "Failed"); return; }
+          const pop = window.open(r.auth_url, 'meta-signin-' + Date.now(), 'width=520,height=680,menubar=no,toolbar=no,location=no');
+          if (!pop || pop.closed) { flash(msg, "Popup blocked"); return; }
           let attempts = 0;
           const poll = setInterval(async () => {
             attempts++;
             try {
               const st = await API.get("/api/status");
-              const chData = (st.channels || []).find(c => c.id === chId);
+              const chData = (st.channels || []).find(c => c.id === ch.id);
               if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
-                clearInterval(poll); pop.close(); refresh();
+                clearInterval(poll);
+                igBtn.classList.add('connected');
+                igBtn.querySelector('svg').setAttribute('fill', 'currentColor');
+                refresh();
               }
             } catch(e) {}
-            if (pop && pop.closed) {
-              try {
-                const st = await API.get("/api/status");
-                const chData = (st.channels || []).find(c => c.id === chId);
-                if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
-                  clearInterval(poll); refresh();
-                } else { msg.textContent = "Sign-in cancelled."; clearInterval(poll); }
-              } catch(e) { clearInterval(poll); }
-            }
-            if (attempts >= 120) { clearInterval(poll); msg.textContent = "Timeout — try again."; }
+            if (pop && pop.closed) { clearInterval(poll); }
+            if (attempts >= 120) { clearInterval(poll); flash(msg, "Timeout"); }
           }, 1000);
-        } catch(e) { msg.textContent = "Error: " + e.message; }
-      };
-    }
-    if (metaDisconnectBtn) {
-      metaDisconnectBtn.onclick = async () => {
-        if (!confirm("Disconnect Instagram & Facebook from this channel?")) return;
-        try { await API.post(`/api/channels/${chId}/meta/disconnect`); refresh(); }
-        catch(e) { msg.textContent = "Error: " + e.message; }
+        } catch(e) { flash(msg, "Error: " + e.message); }
       };
     }
     q(".ch-niche").onchange = () => {
