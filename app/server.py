@@ -300,6 +300,19 @@ def save_pending_uploads(data):
     save_json(PENDING_UPLOADS_FILE, data)
 
 
+# Queue persistence: survive server restarts
+QUEUE_FILE = ROOT / "queue.json"
+
+def save_queue():
+    """Persist the current queue order to disk."""
+    save_json(QUEUE_FILE, [[q[0], q[1]] for q in S.queue])
+
+def load_queue():
+    """Load persisted queue from disk."""
+    data = load_json(QUEUE_FILE, [])
+    return [(item[0], item[1]) for item in data if isinstance(item, (list, tuple)) and len(item) == 2]
+
+
 def _today_key(cid):
     return f"{cid}:{datetime.now().strftime('%Y-%m-%d')}"
 
@@ -386,6 +399,7 @@ def enqueue(cid, trigger, priority=False):
             S.queue.insert(0, (cid, trigger))
         else:
             S.queue.append((cid, trigger))
+        save_queue()
     return True
 
 
@@ -478,6 +492,7 @@ def worker_loop():
                 continue
             if S.running is None and S.queue:
                 job = S.queue.pop(0)
+                save_queue()
         if job:
             run_pipeline(*job)
         time.sleep(2)
@@ -2068,6 +2083,7 @@ def del_channel(cid: str):
     save_channels(chs)
     with S.lock:
         S.queue = [q for q in S.queue if q[0] != cid]
+        save_queue()
     return {"ok": True}
 
 
@@ -2110,6 +2126,7 @@ def cancel():
     with S.lock:
         dropped = len(S.queue)
         S.queue.clear()
+        save_queue()
     if S.proc and S.proc.poll() is None:
         S.cancelled = True
         S.proc.terminate()
@@ -2138,6 +2155,7 @@ def queue_move(qm: QueueMoveIn):
         if new_idx == idx:
             return {"ok": True, "message": "already at edge"}
         S.queue[idx], S.queue[new_idx] = S.queue[new_idx], S.queue[idx]
+        save_queue()
     return {"ok": True, "message": f"moved to position #{new_idx + 1}"}
 
 
@@ -2156,6 +2174,7 @@ def queue_bump(qb: QueueBumpIn):
             return {"ok": False, "error": "invalid index"}
         item = S.queue.pop(idx)
         S.queue.insert(0, item)
+        save_queue()
     return {"ok": True, "message": "bumped to front"}
 
 
@@ -2173,6 +2192,7 @@ def queue_remove(qr: QueueRemoveIn):
         if idx < 0 or idx >= len(S.queue):
             return {"ok": False, "error": "invalid index"}
         removed = S.queue.pop(idx)
+        save_queue()
     ch_name = next((ch["name"] for ch in load_channels() if ch["id"] == removed[0]), removed[0])
     return {"ok": True, "message": f"removed '{ch_name}' from queue"}
 
@@ -2588,6 +2608,13 @@ app.mount("/static", StaticFiles(directory=str(STATIC), html=False), name="stati
 @app.on_event("startup")
 def _start():
     migrate()
+    # Restore persisted queue from disk
+    saved = load_queue()
+    if saved:
+        # Only restore channels that still exist and are enabled
+        existing = {ch["id"] for ch in load_channels() if ch.get("enabled")}
+        S.queue = [(cid, trig) for cid, trig in saved if cid in existing]
+        S.log(f"restored {len(S.queue)} items from saved queue")
     # Reset stale schedule entries so generation starts immediately on fresh boot
     nr = next_runs()
     now = time.time()
