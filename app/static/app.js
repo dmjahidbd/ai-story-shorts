@@ -738,28 +738,6 @@ function renderChannels(s) {
         flash(msg, res.ok ? "✓ Watermark saved" : `✗ ${res.error}`);
       };
     }
-    // Social media: save post-to-social checkboxes on change
-    [q(".ch-post-ig"), q(".ch-post-fb")].forEach(cb => {
-      if (cb) {
-        cb.onchange = async () => {
-          const res = await API.post(`/api/channels/${ch.id}`, {
-            post_to_instagram: q(".ch-post-ig") ? q(".ch-post-ig").checked : false,
-            post_to_facebook: q(".ch-post-fb") ? q(".ch-post-fb").checked : false,
-          });
-          if (!res.ok) flash(msg, `✗ ${res.error}`);
-        };
-      }
-    });
-    // Facebook Page selector
-    const fbPageSelect = q(".ch-fb-page");
-    if (fbPageSelect) {
-      fbPageSelect.onchange = async () => {
-        const res = await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageSelect.value });
-        if (res.ok) {
-          flash(msg, fbPageSelect.value ? "✓ Facebook Page selected" : "✓ Facebook Page cleared");
-        } else flash(msg, `✗ ${res.error}`);
-      };
-    }
     // Video editing: asset upload helpers
     const uploadAsset = async (type, inputEl, uploadBtn, delBtn, statusEl) => {
       const f = inputEl.files[0];
@@ -1127,28 +1105,6 @@ function renderLongVideoChannels(s) {
       saveWatermark.onclick = async () => {
         const res = await API.post(`/api/channels/${ch.id}/video-edit`, { watermark_text: q(".ch-watermark").value });
         flash(msg, res.ok ? "✓ Watermark saved" : `✗ ${res.error}`);
-      };
-    }
-    // Social media: save post-to-social checkboxes on change
-    [q(".ch-post-ig"), q(".ch-post-fb")].forEach(cb => {
-      if (cb) {
-        cb.onchange = async () => {
-          const res = await API.post(`/api/channels/${ch.id}`, {
-            post_to_instagram: q(".ch-post-ig") ? q(".ch-post-ig").checked : false,
-            post_to_facebook: q(".ch-post-fb") ? q(".ch-post-fb").checked : false,
-          });
-          if (!res.ok) flash(msg, `✗ ${res.error}`);
-        };
-      }
-    });
-    // Facebook Page selector
-    const fbPageSelect = q(".ch-fb-page");
-    if (fbPageSelect) {
-      fbPageSelect.onchange = async () => {
-        const res = await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageSelect.value });
-        if (res.ok) {
-          flash(msg, fbPageSelect.value ? "✓ Facebook Page selected" : "✓ Facebook Page cleared");
-        } else flash(msg, `✗ ${res.error}`);
       };
     }
     const uploadAsset = async (type, inputEl, uploadBtn, delBtn, statusEl) => {
