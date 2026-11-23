@@ -656,6 +656,11 @@ function renderChannels(s) {
     };
     q(".ch-save").onclick = async () => {
       const niche = q(".ch-niche").value;
+      const fbPageVal = q(".ch-fb-page") ? q(".ch-fb-page").value : "";
+      // Save Facebook Page first
+      if (fbPageVal) {
+        await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageVal });
+      }
       const res = await API.post(`/api/channels/${ch.id}`, {
         name: q(".ch-name").value, enabled: q(".ch-enabled").checked,
         niche: niche,
@@ -1027,6 +1032,11 @@ function renderLongVideoChannels(s) {
     };
     q(".ch-save").onclick = async () => {
       const niche = q(".ch-niche").value;
+      const fbPageVal = q(".ch-fb-page") ? q(".ch-fb-page").value : "";
+      // Save Facebook Page first
+      if (fbPageVal) {
+        await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageVal });
+      }
       const res = await API.post(`/api/channels/${ch.id}`, {
         name: q(".ch-name").value, enabled: q(".ch-enabled").checked,
         niche: niche,
