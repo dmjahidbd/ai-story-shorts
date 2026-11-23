@@ -2272,7 +2272,9 @@ function populateClipChannels() {
 }
 
 // Start clipping
-$("startClipping")?.onclick = async () => {
+const startClippingBtn = $("startClipping");
+if (startClippingBtn) {
+  startClippingBtn.onclick = async () => {
   const url = $("clipUrl").value.trim();
   if (!url) { flash($("clipMsg"), "Enter a video URL"); return; }
   const numClips = parseInt($("clipCount").value) || 5;
@@ -2300,7 +2302,8 @@ $("startClipping")?.onclick = async () => {
 
   $("startClipping").disabled = false;
   $("startClipping").textContent = "🎬 Start Clipping";
-};
+  };
+}
 
 // Render active clip jobs
 function renderClipJobs() {
