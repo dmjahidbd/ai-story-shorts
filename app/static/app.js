@@ -619,6 +619,7 @@ function renderChannels(s) {
             fbBtn.classList.toggle('connected', !!fbPageSelect.value);
             fbBtn.querySelector('svg').setAttribute('fill', fbPageSelect.value ? 'currentColor' : 'none');
           }
+          channelSig = ""; refreshStatus();
         } else flash(msg, `✗ ${res.error}`);
       };
     }
@@ -989,6 +990,7 @@ function renderLongVideoChannels(s) {
             fbBtn.classList.toggle('connected', !!fbPageSelect.value);
             fbBtn.querySelector('svg').setAttribute('fill', fbPageSelect.value ? 'currentColor' : 'none');
           }
+          longChannelSig = ""; refreshStatus();
         } else flash(msg, `✗ ${res.error}`);
       };
     }
