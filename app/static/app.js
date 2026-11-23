@@ -1843,7 +1843,7 @@ function loadSocialMediaSettings(s) {
   }
 }
 
-// Connect Instagram
+// Connect Instagram (can add multiple accounts)
 $("smConnectInstagram").onclick = async () => {
   const metaAppId = $("smMetaAppId").value;
   if (!metaAppId || metaAppId === "***configured***") {
@@ -1854,17 +1854,19 @@ $("smConnectInstagram").onclick = async () => {
   }
   const res = await API.post("/api/social-media/connect", { platform: "instagram" });
   if (res.ok && res.url) {
-    const pop = window.open(res.url, "meta-signin", "width=520,height=680,menubar=no,toolbar=no,location=no");
+    const currentCount = (status?.social_media?.instagram || []).length;
+    const pop = window.open(res.url, "meta-signin-" + Date.now(), "width=520,height=680,menubar=no,toolbar=no,location=no");
     if (!pop || pop.closed) {
       flash($("smInstagramEmpty"), "Popup blocked — please allow popups for this site.");
       return;
     }
-    // Poll for connection
+    // Poll for a NEW account (count increased)
     const start = Date.now();
     const check = async () => {
       if (Date.now() - start > 120000) return;
       const st = await API.get("/api/status");
-      if (st.social_media && st.social_media.instagram && st.social_media.instagram.length > 0) {
+      const newCount = (st.social_media?.instagram || []).length;
+      if (newCount > currentCount) {
         refreshAll();
         return;
       }
@@ -1876,20 +1878,23 @@ $("smConnectInstagram").onclick = async () => {
   }
 };
 
-// Connect Facebook
+// Connect Facebook (can add multiple pages)
 $("smConnectFacebook").onclick = async () => {
   const res = await API.post("/api/social-media/connect", { platform: "facebook" });
   if (res.ok && res.url) {
-    const pop = window.open(res.url, "meta-signin", "width=520,height=680,menubar=no,toolbar=no,location=no");
+    const currentCount = (status?.social_media?.facebook || []).length;
+    const pop = window.open(res.url, "meta-signin-" + Date.now(), "width=520,height=680,menubar=no,toolbar=no,location=no");
     if (!pop || pop.closed) {
       flash($("smFacebookEmpty"), "Popup blocked — please allow popups for this site.");
       return;
     }
+    // Poll for a NEW page (count increased)
     const start = Date.now();
     const check = async () => {
       if (Date.now() - start > 120000) return;
       const st = await API.get("/api/status");
-      if (st.social_media && st.social_media.facebook && st.social_media.facebook.length > 0) {
+      const newCount = (st.social_media?.facebook || []).length;
+      if (newCount > currentCount) {
         refreshAll();
         return;
       }
@@ -1908,13 +1913,16 @@ function renderSocialMediaAccounts(s) {
   // Instagram
   const igList = $("smInstagramList");
   const igEmpty = $("smInstagramEmpty");
+  const igCount = $("smIgCount");
   const igAccounts = sm.instagram || [];
   if (igAccounts.length > 0) {
     igEmpty.classList.add("hidden");
-    igList.innerHTML = igAccounts.map(acc => `
+    igCount.textContent = `(${igAccounts.length})`;
+    igCount.classList.remove("hidden");
+    igList.innerHTML = igAccounts.map((acc, i) => `
       <div class="channel-card" style="margin-bottom:0.5rem;">
         <div class="ch-head">
-          <span class="ch-name">📸 ${esc(acc.name || "Instagram")}</span>
+          <span class="ch-name">📸 ${esc(acc.name || "Instagram")} #${i+1}</span>
           <span class="tag-connected">Connected</span>
           <button class="btn btn-small btn-danger sm-disconnect" data-platform="instagram" data-account-id="${acc.id}">Disconnect</button>
         </div>
@@ -1923,19 +1931,23 @@ function renderSocialMediaAccounts(s) {
     `).join("");
   } else {
     igEmpty.classList.remove("hidden");
+    igCount.classList.add("hidden");
     igList.innerHTML = "";
   }
 
   // Facebook
   const fbList = $("smFacebookList");
   const fbEmpty = $("smFacebookEmpty");
+  const fbCount = $("smFbCount");
   const fbAccounts = sm.facebook || [];
   if (fbAccounts.length > 0) {
     fbEmpty.classList.add("hidden");
-    fbList.innerHTML = fbAccounts.map(acc => `
+    fbCount.textContent = `(${fbAccounts.length})`;
+    fbCount.classList.remove("hidden");
+    fbList.innerHTML = fbAccounts.map((acc, i) => `
       <div class="channel-card" style="margin-bottom:0.5rem;">
         <div class="ch-head">
-          <span class="ch-name">👍 ${esc(acc.name || "Facebook Page")}</span>
+          <span class="ch-name">👍 ${esc(acc.name || "Facebook Page")} #${i+1}</span>
           <span class="tag-connected">Connected</span>
           <button class="btn btn-small btn-danger sm-disconnect" data-platform="facebook" data-account-id="${acc.id}">Disconnect</button>
         </div>
@@ -1944,6 +1956,7 @@ function renderSocialMediaAccounts(s) {
     `).join("");
   } else {
     fbEmpty.classList.remove("hidden");
+    fbCount.classList.add("hidden");
     fbList.innerHTML = "";
   }
 
