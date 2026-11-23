@@ -371,6 +371,22 @@
       </div>
 
       <div class="card">
+        <h2>Instagram & Facebook posting</h2>
+        <p class="hint">After YouTube upload, videos are automatically posted to connected Instagram Reels and Facebook Pages.</p>
+        <div class="field">
+          <label for="metaAppId">Meta App ID</label>
+          <input id="metaAppId" type="text" placeholder="Get from developers.facebook.com">
+        </div>
+        <div class="field">
+          <label for="metaAppSecret">Meta App Secret</label>
+          <input id="metaAppSecret" type="text" placeholder="App secret">
+        </div>
+        <button id="saveMetaSettings" class="btn btn-primary">Save Meta credentials</button>
+        <p id="metaSettingsMsg" class="hint"></p>
+        <p class="hint small">Set up: <a href="https://developers.facebook.com" target="blank">developers.facebook.com</a> → Create Business app → Add Instagram Graph API + Facebook Pages → Get App ID & Secret.</p>
+      </div>
+
+      <div class="card">
         <h2>API keys</h2>
         <p class="hint">Add several keys per provider — when one fails (invalid, out of quota), the next is used.</p>
         <ul id="keyList" class="key-list"></ul>
@@ -392,6 +408,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=25"></script>
+<script src="/static/app.js?v=27"></script>
 </body>
 </html>

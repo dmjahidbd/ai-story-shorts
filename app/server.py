@@ -67,6 +67,8 @@ PROVIDERS = {
                    "url": "https://openrouter.ai/settings/keys"},
     "pollinations": {"label": "Pollinations (free; key optional, removes image limit)",
                      "uses": ["script", "image"], "url": "https://enter.pollinations.ai/"},
+    "meta": {"label": "Meta (Instagram + Facebook)", "uses": ["social posting"],
+             "url": "https://developers.facebook.com"},
 }
 RENDER_BACKENDS = {
     "auto": "Auto — this computer if its ffmpeg can, else Rendi, else my server",
@@ -372,11 +374,18 @@ def _calc_next_run_time(ch):
     return next_dt.timestamp()
 
 
-def enqueue(cid, trigger):
+def enqueue(cid, trigger, priority=False):
+    """Add a channel to the generation queue.
+    If priority=True, insert at the front (runs next after current video).
+    If priority=False, append at the end (fair round-robin order).
+    """
     with S.lock:
         if S.running == cid or any(q[0] == cid for q in S.queue):
             return False
-        S.queue.append((cid, trigger))
+        if priority:
+            S.queue.insert(0, (cid, trigger))
+        else:
+            S.queue.append((cid, trigger))
     return True
 
 
@@ -519,38 +528,52 @@ def scheduler_loop():
                            if i.get("created_at", 0) > cutoff or i.get("upload_at", 0) > now}
             save_pending_uploads(still_pending)
 
-            # --- Stage 2: Pre-generate videos ahead of schedule ---
-            for ch in load_channels():
-                if not ch.get("enabled"):
-                    continue
-                cid = ch["id"]
-                daily = max(1, ch.get("daily_video_count", 1))
-                key = f"{cid}:{today_str}"
-                uploaded = daily_counts.get(key, 0)
-                pending_count = sum(1 for v in still_pending.values() if v.get("channel_id") == cid)
-                total = uploaded + pending_count
+            # --- Stage 2: Fair round-robin pre-generation ---
+            # Rule: Every channel gets 1 ready video before any channel gets a 2nd.
+            # This ensures no channel is delayed while another gets extra videos.
+            enabled_channels = [ch for ch in load_channels() if ch.get("enabled")]
+            if not enabled_channels:
+                pass
+            else:
+                # Build a priority list: channels sorted by their pending count (ascending)
+                # Channels with fewer pending videos get priority
+                channel_priorities = []
+                for ch in enabled_channels:
+                    cid = ch["id"]
+                    daily = max(1, ch.get("daily_video_count", 1))
+                    key = f"{cid}:{today_str}"
+                    uploaded = daily_counts.get(key, 0)
+                    pending_count = sum(1 for v in still_pending.values() if v.get("channel_id") == cid)
+                    total = uploaded + pending_count
 
-                # Check if this channel is currently generating or queued
-                is_running = S.running == cid
-                is_queued = any(q[0] == cid for q in S.queue)
+                    # Skip if daily quota reached
+                    if total >= daily:
+                        due = nr.get(cid)
+                        if due is None or due < now:
+                            midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) + __import__('datetime').timedelta(days=1)
+                            gen_time = midnight.timestamp() - _estimate_gen_minutes(ch) * 60
+                            set_next_run(cid, gen_time)
+                        continue
 
-                # If daily quota reached (uploaded + pending), skip generation
-                if total >= daily:
-                    # Schedule next day's first generation well ahead of upload time
-                    due = nr.get(cid)
-                    if due is None or due < now:
-                        midnight = datetime.now().replace(hour=0, minute=0, second=0, microsecond=0) + __import__('datetime').timedelta(days=1)
-                        gen_time = midnight.timestamp() - _estimate_gen_minutes(ch) * 60
-                        set_next_run(cid, gen_time)
-                    continue
+                    # Skip if already generating or queued
+                    is_running = S.running == cid
+                    is_queued = any(q[0] == cid for q in S.queue)
+                    if is_running or is_queued:
+                        continue
 
-                # If not already generating/queued, start generating immediately
-                # This ensures videos are always being pre-generated ahead of upload time
-                if not is_running and not is_queued:
+                    # Calculate "fairness score": lower = more urgent
+                    # pending_count is the key: channels with 0 pending get highest priority
+                    channel_priorities.append((pending_count, cid, ch, daily, total))
+
+                # Sort by pending count ascending — channels with fewer pending go first
+                channel_priorities.sort(key=lambda x: x[0])
+
+                # Enqueue the channel with the fewest pending videos
+                if channel_priorities:
+                    pending_count, cid, ch, daily, total = channel_priorities[0]
                     if enqueue(cid, "pre-generate"):
-                        # Next check after estimated gen time
                         set_next_run(cid, now + _estimate_gen_minutes(ch) * 60)
-                        S.log(f"pre-generating video for '{ch['name']}' (slot {total+1}/{daily})")
+                        S.log(f"pre-generating video for '{ch['name']}' (slot {total+1}/{daily}, {pending_count} pending)")
         except Exception as e:
             S.log(f"scheduler error: {e}")
         time.sleep(20)
@@ -599,10 +622,59 @@ def upload_one(date_dir: Path, force_channel=None):
         pending.pop(day, None)
         save_pending_uploads(pending)
         S.log(f"uploaded {day} to {ch['name']}: https://youtu.be/{vid}")
+        # After YouTube upload, post to connected social media
+        _post_to_social_media(date_dir, ch, meta)
         return vid
     except Exception as e:
         S.log(f"upload failed: {e}")
         return None
+
+
+def _post_to_social_media(date_dir: Path, ch, meta):
+    """Post a video to Instagram and Facebook if connected."""
+    video_path = date_dir / "final.mp4"
+    if not video_path.exists():
+        return
+    caption = meta.get("title", "")
+    tags = meta.get("tags", [])
+    if tags:
+        caption = f"{caption}\n\n{' '.join(f'#{t.replace(chr(32), chr(35))}' for t in tags[:5])}"
+
+    # Instagram
+    ig = ch.get("meta", {}).get("instagram")
+    if ch.get("post_to_instagram") and ig and ig.get("connected") and ig.get("ig_user_id"):
+        try:
+            result = meta_posting.post_to_instagram(
+                str(video_path), caption,
+                ig["ig_user_id"], ig["access_token"])
+            if result:
+                S.log(f"posted to Instagram: {result.get('media_id')}")
+                # Save Instagram ID in uploads.json
+                uploads = load_json(UPLOADS_FILE, {})
+                day = date_dir.name
+                if day in uploads:
+                    uploads[day]["instagram_id"] = result.get("media_id")
+                    save_json(UPLOADS_FILE, uploads)
+        except Exception as e:
+            S.log(f"Instagram post failed: {e}")
+
+    # Facebook
+    fb = ch.get("meta", {}).get("facebook")
+    if ch.get("post_to_facebook") and fb and fb.get("connected") and fb.get("fb_page_id"):
+        try:
+            result = meta_posting.post_to_facebook(
+                str(video_path), caption,
+                fb["fb_page_id"], fb.get("fb_page_token") or ig.get("access_token") if ig else "")
+            if result:
+                S.log(f"posted to Facebook: {result.get('video_id')}")
+                # Save Facebook ID in uploads.json
+                uploads = load_json(UPLOADS_FILE, {})
+                day = date_dir.name
+                if day in uploads:
+                    uploads[day]["facebook_id"] = result.get("video_id")
+                    save_json(UPLOADS_FILE, uploads)
+        except Exception as e:
+            S.log(f"Facebook post failed: {e}")
 
 
 def upload_pending():
@@ -628,6 +700,10 @@ _oauth = {}   # state -> (channel id, flow, started)
 # Google Drive OAuth (separate from YouTube)
 import drive_backup
 _DRIVE_OAUTH = {}   # state -> (flow, started)
+
+# Meta OAuth (Instagram + Facebook)
+import meta_posting
+_META_OAUTH = {}   # state -> (channel_id, started)
 
 
 def start_oauth(cid, request, secret_file=None):
@@ -864,7 +940,7 @@ async def no_stale_ui(request: Request, call_next):
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     # Allow static assets, login page, and public endpoints without auth
-    if not AUTH_HASH or request.url.path in ("/login", "/favicon.ico", "/api/reset-credentials", "/oauth2callback", "/drive/oauth2callback"):
+    if not AUTH_HASH or request.url.path in ("/login", "/favicon.ico", "/api/reset-credentials", "/oauth2callback", "/drive/oauth2callback", "/meta/oauth2callback"):
         return await call_next(request)
     # Allow static files (JS, CSS, images, fonts, etc.) so the dashboard can load
     if any(request.url.path.endswith(ext) for ext in (".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot")):
@@ -1129,6 +1205,7 @@ def status():
         "daily_video_options": {str(i): f"{i} video{'s' if i > 1 else ''}/day" for i in range(1, 21)},
         "youtube_secret": CLIENT_SECRET.exists(),
         "drive_connected": drive_backup.is_connected(),
+        "meta_app_id_set": bool(os.environ.get("META_APP_ID") or cfg().get("meta_app_id")),
         "batch_jobs": load_batch_jobs(),
     }
 
@@ -1534,6 +1611,140 @@ def drive_disconnect():
     return {"ok": True}
 
 
+# ---------------------------------------------------------------- Meta OAuth (Instagram + Facebook)
+
+@app.post("/api/channels/{cid}/meta/connect")
+def meta_connect(cid: str, request: Request):
+    """Start Meta OAuth flow. Returns auth_url for the user to open."""
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    app_id, app_secret = meta_posting._get_meta_credentials()
+    if not app_id or not app_secret:
+        return {"ok": False, "error": "Meta App ID/Secret not configured in Settings"}
+    host = (request.headers.get("host") or "").split(":")[0]
+    local = host in ("localhost", "127.0.0.1")
+    if local:
+        redirect = f"http://{host}:{request.url.port or 80}/meta/oauth2callback"
+    else:
+        redirect = f"https://{host}/meta/oauth2callback"
+    auth_url = f"https://www.facebook.com/v18.0/dialog/oauth?client_id={app_id}&redirect_uri={redirect}&scope={','.join(meta_posting.SCOPES)}&response_type=code&state={time.time()}"
+    now = time.time()
+    for k in [k for k, v in _META_OAUTH.items() if now - v[1] > 1800]:
+        _META_OAUTH.pop(k, None)
+    state_key = str(now)
+    _META_OAUTH[state_key] = (cid, now)
+    return {"ok": True, "auth_url": auth_url, "state": state_key,
+            "callback": f"https://{host}/meta/oauth2callback"}
+
+
+@app.get("/meta/oauth2callback")
+def meta_oauth_callback(request: Request):
+    """Handle Meta OAuth callback."""
+    from urllib.parse import urlparse, parse_qs
+    text = str(request.url)
+    is_url = "://" in text or text.startswith("localhost")
+    q = parse_qs(urlparse(text).query) if is_url else {}
+    if q.get("error"):
+        msg = f"✗ Meta said: {q['error'][0]}"
+    else:
+        code = (q.get("code") or [""])[0]
+        state = (q.get("state") or [None])[0]
+        entry = _META_OAUTH.get(state) if state else None
+        if not entry:
+            msg = "✗ Sign-in expired — click Connect again"
+        elif not code:
+            msg = "✗ No code found"
+        else:
+            cid, _ = entry
+            ch = get_channel(cid)
+            if not ch:
+                msg = "✗ Channel not found"
+            else:
+                try:
+                    host = (request.headers.get("host") or "").split(":")[0]
+                    local = host in ("localhost", "127.0.0.1")
+                    if local:
+                        redirect = f"http://{host}:{request.url.port or 80}/meta/oauth2callback"
+                    else:
+                        redirect = f"https://{host}/meta/oauth2callback"
+                    token_data = meta_posting.exchange_code_for_token(code, redirect)
+                    if not token_data:
+                        msg = "✗ Meta rejected the code"
+                    else:
+                        # Save token data in channel
+                        chs = load_channels()
+                        for c in chs:
+                            if c["id"] == cid:
+                                c.setdefault("meta", {})
+                                c["meta"]["instagram"] = {
+                                    "connected": True,
+                                    "access_token": token_data["access_token"],
+                                    "ig_user_id": token_data.get("ig_user_id"),
+                                    "token_expires_at": token_data.get("token_expires_at"),
+                                }
+                                c["meta"]["facebook"] = {
+                                    "connected": True,
+                                    "fb_page_id": token_data.get("fb_page_id"),
+                                    "fb_page_token": token_data.get("fb_page_token"),
+                                    "fb_pages": token_data.get("fb_pages", []),
+                                }
+                        save_channels(chs)
+                        for k in list(_META_OAUTH.keys()):
+                            _META_OAUTH.pop(k, None)
+                        S.log(f"Meta connected for channel '{ch['name']}'")
+                        msg = "✓ Instagram & Facebook connected"
+                except Exception as e:
+                    msg = f"✗ Meta error: {str(e)[:200]}"
+    payload = json.dumps({"type": "meta-signin", "ok": msg.startswith("✓"), "message": msg})
+    return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Meta Sign In</title></head><body style="font-family:system-ui;padding:40px;text-align:center">
+<h2>{msg}</h2>
+<p id="status">Please wait…</p>
+<script>
+(function(){{
+  var payload = {payload};
+  var statusEl = document.getElementById('status');
+  if (window.opener && !window.opener.closed) {{
+    try {{ window.opener.postMessage(payload, '*'); }} catch(e) {{}}
+  }}
+  try {{ localStorage.setItem('meta_oauth_callback', JSON.stringify(payload));
+    setTimeout(function() {{ localStorage.removeItem('meta_oauth_callback'); }}, 5000); }} catch(e) {{}}
+  statusEl.textContent = '✓ You can close this window now.';
+  setTimeout(function() {{ window.close(); }}, 2000);
+}})();
+</script></body></html>""")
+
+
+@app.post("/api/channels/{cid}/meta/disconnect")
+def meta_disconnect(cid: str):
+    """Remove Meta OAuth token from a channel."""
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            c.pop("meta", None)
+            c.pop("post_to_instagram", None)
+            c.pop("post_to_facebook", None)
+    save_channels(chs)
+    S.log(f"Meta disconnected for channel {cid}")
+    return {"ok": True}
+
+
+class MetaSettingsIn(BaseModel):
+    meta_app_id: str = ""
+    meta_app_secret: str = ""
+
+
+@app.post("/api/meta/settings")
+def set_meta_settings(s: MetaSettingsIn):
+    """Save Meta App ID and Secret in config."""
+    c = load_json(CONFIG_FILE, {})
+    c["meta_app_id"] = s.meta_app_id.strip()
+    c["meta_app_secret"] = s.meta_app_secret.strip()
+    save_json(CONFIG_FILE, c)
+    S.log("Meta App ID/Secret saved")
+    return {"ok": True}
+
+
 @app.get("/oauth2callback")
 def oauth_callback(request: Request):
     res = finish_oauth(str(request.url))
@@ -1674,15 +1885,35 @@ class GenerateIn(BaseModel):
 
 @app.post("/api/generate")
 def generate(g: GenerateIn = GenerateIn()):
+    """Generate a video for a channel immediately.
+    When called from a channel's "Generate now" button, it queues at the FRONT
+    so it runs right after the currently generating video finishes.
+    The fair round-robin rules resume after this priority job completes.
+    """
     chs = load_channels()
     if not chs:
         return {"ok": False, "error": "add a channel first"}
     cid = g.channel_id or next((c["id"] for c in chs if c.get("enabled")), chs[0]["id"])
     if not get_channel(cid):
         return {"ok": False, "error": "unknown channel"}
-    if not enqueue(cid, "manual"):
+    # Check daily quota before allowing priority generate
+    ch = get_channel(cid)
+    today_str = datetime.now().strftime('%Y-%m-%d')
+    daily = max(1, ch.get("daily_video_count", 1))
+    key = f"{cid}:{today_str}"
+    uploads = load_json(UPLOADS_FILE, {})
+    uploaded = sum(1 for v in uploads.values() if v.get("channel_id") == cid and v.get("date", "").startswith(today_str))
+    pending = load_pending_uploads()
+    pending_count = sum(1 for v in pending.values() if v.get("channel_id") == cid)
+    total = uploaded + pending_count
+    if total >= daily:
+        return {"ok": False, "error": f"daily quota reached ({total}/{daily}) — try again tomorrow"}
+    if not enqueue(cid, "manual", priority=True):
         return {"ok": False, "error": "this channel is already running or queued"}
-    return {"ok": True, "queued": S.running is not None}
+    position = 1 if S.running else 0
+    if position == 1:
+        return {"ok": True, "queued": True, "message": "Queued next — starts right after the current video finishes."}
+    return {"ok": True, "queued": False, "message": "Started — watch the log."}
 
 
 @app.post("/api/cancel")

@@ -577,6 +577,29 @@ function renderChannels(s) {
         </div>
         <button class="btn ch-save-watermark">Save watermark</button>
       </details>
+      <details class="adv">
+        <summary>Social media</summary>
+        <p class="hint small">After YouTube upload, videos are auto-posted to connected platforms.</p>
+        <div class="field">
+          <label>Instagram Reels</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <label class="check"><input type="checkbox" class="ch-post-ig" ${ch.post_to_instagram ? "checked" : ""}> Post after YouTube upload</label>
+            <span class="meta-ig-status hint small">${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? '✓ Connected' : 'Not connected'}</span>
+          </div>
+          <div class="row" style="gap:8px;margin-top:4px">
+            <button class="btn btn-small ch-meta-connect">Connect Instagram</button>
+            <button class="btn btn-danger btn-small ch-meta-disconnect ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? '' : 'hidden'}">Disconnect</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Facebook Page</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <label class="check"><input type="checkbox" class="ch-post-fb" ${ch.post_to_facebook ? "checked" : ""}> Post after YouTube upload</label>
+            <span class="meta-fb-status hint small">${ch.meta && ch.meta.facebook && ch.meta.facebook.connected ? '✓ Connected' : 'Not connected'}</span>
+          </div>
+        </div>
+        <p class="hint small">Connect once — it links both Instagram and Facebook. Set up Meta App ID in Settings first.</p>
+      </details>
       <div class="ch-actions">
         <button class="btn btn-primary ch-save">Save</button>
         <button class="btn ch-gen">Generate now</button>
@@ -587,6 +610,49 @@ function renderChannels(s) {
       <p class="ch-msg hint"></p>`;
     const q = (sel) => card.querySelector(sel);
     const msg = q(".ch-msg");
+    // Social media handlers
+    const chId = ch.id;
+    const metaConnectBtn = q(".ch-meta-connect");
+    const metaDisconnectBtn = q(".ch-meta-disconnect");
+    if (metaConnectBtn) {
+      metaConnectBtn.onclick = async () => {
+        try {
+          const r = await API.post(`/api/channels/${chId}/meta/connect`);
+          if (!r.ok) { msg.textContent = r.error || "Failed"; return; }
+          msg.textContent = "";
+          const pop = window.open(r.auth_url, 'meta-signin', 'width=520,height=680,menubar=no,toolbar=no,location=no');
+          if (!pop || pop.closed) { msg.textContent = "Popup blocked — allow popups for this site."; return; }
+          let attempts = 0;
+          const poll = setInterval(async () => {
+            attempts++;
+            try {
+              const st = await API.get("/api/status");
+              const chData = (st.channels || []).find(c => c.id === chId);
+              if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
+                clearInterval(poll); pop.close(); refresh();
+              }
+            } catch(e) {}
+            if (pop && pop.closed) {
+              try {
+                const st = await API.get("/api/status");
+                const chData = (st.channels || []).find(c => c.id === chId);
+                if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
+                  clearInterval(poll); refresh();
+                } else { msg.textContent = "Sign-in cancelled."; clearInterval(poll); }
+              } catch(e) { clearInterval(poll); }
+            }
+            if (attempts >= 120) { clearInterval(poll); msg.textContent = "Timeout — try again."; }
+          }, 1000);
+        } catch(e) { msg.textContent = "Error: " + e.message; }
+      };
+    }
+    if (metaDisconnectBtn) {
+      metaDisconnectBtn.onclick = async () => {
+        if (!confirm("Disconnect Instagram & Facebook from this channel?")) return;
+        try { await API.post(`/api/channels/${chId}/meta/disconnect`); refresh(); }
+        catch(e) { msg.textContent = "Error: " + e.message; }
+      };
+    }
     q(".ch-niche").onchange = () => {
       q(".ch-custom").classList.toggle("hidden", q(".ch-niche").value !== "custom");
     };
@@ -603,13 +669,19 @@ function renderChannels(s) {
         image_provider: q(".ch-image").value,
         length: q(".ch-length").value,
         daily_video_count: parseInt(q(".ch-daily").value, 10) || 1,
+        post_to_instagram: q(".ch-post-ig") ? q(".ch-post-ig").checked : false,
+        post_to_facebook: q(".ch-post-fb") ? q(".ch-post-fb").checked : false,
       });
       flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
       channelSig = ""; refreshStatus();
     };
     q(".ch-gen").onclick = async () => {
       const res = await API.post("/api/generate", { channel_id: ch.id });
-      flash(msg, res.ok ? (res.queued ? "Queued — starts after the current video." : "Started — watch the log.") : `✗ ${res.error}`);
+      if (res.ok) {
+        flash(msg, res.message || (res.queued ? "⏱ Queued next — starts right after the current video finishes." : "▶ Started — watch the log."));
+      } else {
+        flash(msg, `✗ ${res.error}`);
+      }
       refreshStatus();
     };
     q(".ch-dup").onclick = async () => {
@@ -671,6 +743,18 @@ function renderChannels(s) {
         flash(msg, res.ok ? "✓ Watermark saved" : `✗ ${res.error}`);
       };
     }
+    // Social media: save post-to-social checkboxes on change
+    [q(".ch-post-ig"), q(".ch-post-fb")].forEach(cb => {
+      if (cb) {
+        cb.onchange = async () => {
+          const res = await API.post(`/api/channels/${ch.id}`, {
+            post_to_instagram: q(".ch-post-ig") ? q(".ch-post-ig").checked : false,
+            post_to_facebook: q(".ch-post-fb") ? q(".ch-post-fb").checked : false,
+          });
+          if (!res.ok) flash(msg, `✗ ${res.error}`);
+        };
+      }
+    });
     // Video editing: asset upload helpers
     const uploadAsset = async (type, inputEl, uploadBtn, delBtn, statusEl) => {
       const f = inputEl.files[0];
@@ -880,6 +964,29 @@ function renderLongVideoChannels(s) {
         </div>
         <button class="btn ch-save-watermark">Save watermark</button>
       </details>
+      <details class="adv">
+        <summary>Social media</summary>
+        <p class="hint small">After YouTube upload, videos are auto-posted to connected platforms.</p>
+        <div class="field">
+          <label>Instagram Reels</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <label class="check"><input type="checkbox" class="ch-post-ig" ${ch.post_to_instagram ? "checked" : ""}> Post after YouTube upload</label>
+            <span class="meta-ig-status hint small">${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? '✓ Connected' : 'Not connected'}</span>
+          </div>
+          <div class="row" style="gap:8px;margin-top:4px">
+            <button class="btn btn-small ch-meta-connect">Connect Instagram</button>
+            <button class="btn btn-danger btn-small ch-meta-disconnect ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? '' : 'hidden'}">Disconnect</button>
+          </div>
+        </div>
+        <div class="field">
+          <label>Facebook Page</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <label class="check"><input type="checkbox" class="ch-post-fb" ${ch.post_to_facebook ? "checked" : ""}> Post after YouTube upload</label>
+            <span class="meta-fb-status hint small">${ch.meta && ch.meta.facebook && ch.meta.facebook.connected ? '✓ Connected' : 'Not connected'}</span>
+          </div>
+        </div>
+        <p class="hint small">Connect once — it links both Instagram and Facebook. Set up Meta App ID in Settings first.</p>
+      </details>
       <div class="ch-actions">
         <button class="btn btn-primary ch-save">Save</button>
         <button class="btn ch-gen">Generate now</button>
@@ -890,6 +997,49 @@ function renderLongVideoChannels(s) {
       <p class="ch-msg hint"></p>`;
     const q = (sel) => card.querySelector(sel);
     const msg = q(".ch-msg");
+    // Social media handlers
+    const chId = ch.id;
+    const metaConnectBtn = q(".ch-meta-connect");
+    const metaDisconnectBtn = q(".ch-meta-disconnect");
+    if (metaConnectBtn) {
+      metaConnectBtn.onclick = async () => {
+        try {
+          const r = await API.post(`/api/channels/${chId}/meta/connect`);
+          if (!r.ok) { msg.textContent = r.error || "Failed"; return; }
+          msg.textContent = "";
+          const pop = window.open(r.auth_url, 'meta-signin', 'width=520,height=680,menubar=no,toolbar=no,location=no');
+          if (!pop || pop.closed) { msg.textContent = "Popup blocked — allow popups for this site."; return; }
+          let attempts = 0;
+          const poll = setInterval(async () => {
+            attempts++;
+            try {
+              const st = await API.get("/api/status");
+              const chData = (st.channels || []).find(c => c.id === chId);
+              if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
+                clearInterval(poll); pop.close(); refresh();
+              }
+            } catch(e) {}
+            if (pop && pop.closed) {
+              try {
+                const st = await API.get("/api/status");
+                const chData = (st.channels || []).find(c => c.id === chId);
+                if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
+                  clearInterval(poll); refresh();
+                } else { msg.textContent = "Sign-in cancelled."; clearInterval(poll); }
+              } catch(e) { clearInterval(poll); }
+            }
+            if (attempts >= 120) { clearInterval(poll); msg.textContent = "Timeout — try again."; }
+          }, 1000);
+        } catch(e) { msg.textContent = "Error: " + e.message; }
+      };
+    }
+    if (metaDisconnectBtn) {
+      metaDisconnectBtn.onclick = async () => {
+        if (!confirm("Disconnect Instagram & Facebook from this channel?")) return;
+        try { await API.post(`/api/channels/${chId}/meta/disconnect`); refresh(); }
+        catch(e) { msg.textContent = "Error: " + e.message; }
+      };
+    }
     q(".ch-niche").onchange = () => {
       q(".ch-custom").classList.toggle("hidden", q(".ch-niche").value !== "custom");
     };
@@ -915,7 +1065,11 @@ function renderLongVideoChannels(s) {
     };
     q(".ch-gen").onclick = async () => {
       const res = await API.post("/api/generate", { channel_id: ch.id });
-      flash(msg, res.ok ? (res.queued ? "Queued — starts after the current video." : "Started — watch the log.") : `✗ ${res.error}`);
+      if (res.ok) {
+        flash(msg, res.message || (res.queued ? "⏱ Queued next — starts right after the current video finishes." : "▶ Started — watch the log."));
+      } else {
+        flash(msg, `✗ ${res.error}`);
+      }
       refreshStatus();
     };
     q(".ch-dup").onclick = async () => {
@@ -1325,6 +1479,7 @@ async function refreshStatus() {
     renderQuotaSummary(s);
     renderQueue(s);
     renderDrive(s);
+    loadMetaSettings(s);
   } catch (e) {
     $("statusPill").textContent = "offline";
   }
@@ -1589,6 +1744,36 @@ $("driveDisconnectBtn").onclick = async () => {
     flash($("driveMsg"), `✗ ${res.error || "Failed"}`);
   }
 };
+
+// ---------------------------------------------------------------- Meta settings
+$("saveMetaSettings").onclick = async () => {
+  const msgEl = $("metaSettingsMsg");
+  const res = await API.post("/api/meta/settings", {
+    meta_app_id: $("metaAppId").value,
+    meta_app_secret: $("metaAppSecret").value,
+  });
+  flash(msgEl, res.ok ? "✓ Meta credentials saved" : `✗ ${res.error || "Failed"}`);
+};
+
+// Load Meta settings from status
+function loadMetaSettings(s) {
+  if (s && s.meta_app_id_set) {
+    $("metaAppId").value = "***configured***";
+    $("metaAppSecret").value = "";
+  }
+}
+
+// Listen for Meta OAuth callback via postMessage / localStorage
+window.addEventListener("message", (ev) => {
+  if (ev.data && ev.data.type === "meta-signin") {
+    refreshAll();
+  }
+});
+window.addEventListener("storage", (ev) => {
+  if (ev.key === "meta_oauth_callback") {
+    refreshAll();
+  }
+});
 
 /* ============ PAGE NAVIGATION ============ */
 function switchPage(pageName) {
