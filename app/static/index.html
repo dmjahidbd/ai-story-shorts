@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AI Story Studio</title>
 <link href="https://api.fontshare.com/v2/css?f[]=clash-display@400,500,600&f[]=satoshi@300,400,500,700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=22">
+<link rel="stylesheet" href="/static/style.css?v=25">
 </head>
 <body>
 
@@ -188,7 +188,7 @@
       <div class="scroll-content" id="queueScrollContent">
         <table>
           <thead>
-            <tr><th>Channel</th><th>Status</th><th>Estimated time</th><th>Progress</th><th>Action</th></tr>
+            <tr><th>Channel</th><th>Type</th><th>Status</th><th>Estimated time</th><th>Progress</th><th>Action</th></tr>
           </thead>
           <tbody id="queueRows"></tbody>
         </table>
@@ -205,7 +205,7 @@
       <div class="scroll-content" id="videoScrollContent">
         <table>
           <thead>
-            <tr><th>Made</th><th>Title</th><th class="num">Length</th><th>YouTube</th><th>Status</th><th>Action</th></tr>
+            <tr><th>Made</th><th>Title</th><th class="num">Length</th><th>Time</th><th>YouTube</th><th>Status</th><th>Action</th></tr>
           </thead>
           <tbody id="videoRows"></tbody>
         </table>
@@ -281,120 +281,6 @@
     <p id="longChannelMsg" class="hint"></p>
   </div>
 
-  <!-- Batch Job Creator -->
-  <div class="card card-batch-creator">
-    <h3>Create Long Video Job</h3>
-    <p class="hint">Set up a batch job with custom settings. All scenes generate in parallel for fast long-video creation.</p>
-
-    <div class="batch-form-grid">
-      <div class="field">
-        <label for="batchJobChannel">YouTube channel</label>
-        <select id="batchJobChannel"></select>
-      </div>
-      <div class="field">
-        <label for="batchJobNiche">Niche</label>
-        <select id="batchJobNiche">
-          <option value="history_disasters">History &amp; Disasters</option>
-          <option value="ai_tech">AI &amp; Technology</option>
-          <option value="mysteries">Mysteries</option>
-          <option value="space">Space</option>
-          <option value="psychology">Psychology</option>
-          <option value="finance">Finance</option>
-          <option value="health">Health</option>
-          <option value="true_crime">True Crime</option>
-          <option value="nature">Nature</option>
-          <option value="philosophy">Philosophy</option>
-          <option value="science_facts">Science Facts</option>
-          <option value="motivation">Motivation</option>
-          <option value="spirituality">Spirituality</option>
-          <option value="relationships">Relationships</option>
-          <option value="productivity">Productivity</option>
-          <option value="gaming">Gaming</option>
-          <option value="movies_tv">Movies &amp; TV</option>
-          <option value="food">Food</option>
-          <option value="travel">Travel</option>
-          <option value="animals">Animals</option>
-          <option value="inventions">Inventions</option>
-          <option value="mythology">Mythology</option>
-          <option value="dark_history">Dark History</option>
-          <option value="future_predictions">Future Predictions</option>
-          <option value="life_hacks">Life Hacks</option>
-          <option value="custom">Custom (type below)</option>
-        </select>
-      </div>
-      <div class="field" id="batchJobCustomNicheField" style="display:none">
-        <label for="batchJobCustomNiche">Custom niche description</label>
-        <input id="batchJobCustomNiche" type="text" placeholder="e.g. Romanian language lessons for kids">
-      </div>
-      <div class="field">
-        <label for="batchJobScenes">Number of scenes (1 scene ≈ 10 seconds)</label>
-        <input id="batchJobScenes" type="number" min="3" max="200" value="12">
-        <p class="hint small">Short: 6 scenes (~1 min) · Medium: 12 scenes (~2 min) · Long: 60 scenes (~10 min) · Extra long: 120 scenes (~20 min)</p>
-      </div>
-      <div class="field">
-        <label for="batchJobVoice">Voice</label>
-        <select id="batchJobVoice">
-          <option value="">Use channel default</option>
-          <option value="en-US-ChristopherNeural">English — Christopher (Male)</option>
-          <option value="en-US-AriaNeural">English — Aria (Female)</option>
-          <option value="en-GB-RyanNeural">English (UK) — Ryan (Male)</option>
-          <option value="en-GB-SoniaNeural">English (UK) — Sonia (Female)</option>
-          <option value="bn-BD-PradeepNeural">Bengali — Pradeep (Male)</option>
-          <option value="bn-BD-NabanitaNeural">Bengali — Nabanita (Female)</option>
-          <option value="ro-RO-EmilNeural">Romanian — Emil (Male)</option>
-          <option value="ro-RO-AlinaNeural">Romanian — Alina (Female)</option>
-          <option value="hi-IN-MadhurNeural">Hindi — Madhur (Male)</option>
-          <option value="hi-IN-SwaraNeural">Hindi — Swara (Female)</option>
-          <option value="es-ES-AlvaroNeural">Spanish — Alvaro (Male)</option>
-          <option value="es-ES-ElviraNeural">Spanish — Elvira (Female)</option>
-          <option value="pt-BR-AntonioNeural">Portuguese — Antonio (Male)</option>
-          <option value="pt-BR-FranciscaNeural">Portuguese — Francisca (Female)</option>
-          <option value="fr-FR-HenriNeural">French — Henri (Male)</option>
-          <option value="fr-FR-HenriNeural">French — Denise (Female)</option>
-          <option value="de-DE-ConradNeural">German — Conrad (Male)</option>
-          <option value="de-DE-KatjaNeural">German — Katja (Female)</option>
-          <option value="ar-SA-HamedNeural">Arabic — Hamed (Male)</option>
-          <option value="ar-SA-ZariyahNeural">Arabic — Zariyah (Female)</option>
-          <option value="id-ID-ArdiNeural">Indonesian — Ardi (Male)</option>
-          <option value="id-ID-GadisNeural">Indonesian — Gadis (Female)</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="batchJobInstruction">Custom instruction (optional)</label>
-        <textarea id="batchJobInstruction" rows="3" placeholder="e.g. Focus on scientific facts, use simple language for kids, include surprising statistics"></textarea>
-      </div>
-      <div class="field">
-        <label for="batchJobCount">Number of videos to generate</label>
-        <input id="batchJobCount" type="number" min="1" max="50" value="1">
-      </div>
-      <div class="field">
-        <label for="batchJobDailyLimit">Daily upload limit</label>
-        <input id="batchJobDailyLimit" type="number" min="1" max="50" value="5">
-        <p class="hint small">Maximum videos uploaded to YouTube per day from this batch job.</p>
-      </div>
-      <div class="field">
-        <label for="batchJobPrivacy">Privacy</label>
-        <select id="batchJobPrivacy">
-          <option value="public">Public</option>
-          <option value="unlisted">Unlisted</option>
-          <option value="private">Private</option>
-        </select>
-      </div>
-      <div class="field">
-        <label class="check"><input type="checkbox" id="batchJobMadeForKids"> Made for kids</label>
-      </div>
-    </div>
-    <button id="batchJobCreateBtn" class="btn btn-primary btn-lg">🚀 Create batch job</button>
-    <p id="batchJobMsg" class="hint"></p>
-  </div>
-
-  <!-- Active Batch Jobs -->
-  <div class="card card-batch-jobs">
-    <h3>Active Batch Jobs</h3>
-    <p class="hint">Your long video jobs and their progress. Each scene generates in parallel using different AI providers.</p>
-    <div id="batchJobList"></div>
-    <p id="batchJobListEmpty" class="hint hidden">No active batch jobs. Create one above to start.</p>
-  </div>
 </section>
 </div>
 
@@ -506,6 +392,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=22"></script>
+<script src="/static/app.js?v=25"></script>
 </body>
 </html>

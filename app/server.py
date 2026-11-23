@@ -1919,6 +1919,13 @@ def videos():
             ch = get_channel(meta.get("channel_id") or "")
             yt_id = up.get("youtube_id")
             is_pending = d.name in pending
+            # Get upload time from uploads.json (stored as uploaded_at) or scheduled time from pending_uploads
+            upload_time = up.get("uploaded_at")
+            scheduled_time = None
+            if is_pending and d.name in pending:
+                scheduled_time = pending[d.name].get("upload_at")
+            # Get channel type for video type indicator
+            ch_type = (ch or {}).get("type", "shorts")
             out.append({
                 "date": d.name,
                 "title": meta.get("title", d.name),
@@ -1932,6 +1939,9 @@ def videos():
                 "youtube_id": yt_id,
                 "youtube_url": f"https://youtu.be/{yt_id}" if yt_id else None,
                 "images": meta.get("image_sources"),
+                "upload_time": upload_time,
+                "scheduled_time": scheduled_time,
+                "channel_type": ch_type,
             })
     return {"videos": out}
 

@@ -1169,8 +1169,10 @@ function renderQueue(s) {
     const etaSec = s.running_eta || 0;
     const etaDisplay = etaSec > 0 ? `<span class="countdown-timer" data-ts="${(Date.now()/1000 + etaSec).toFixed(1)}">calculating...</span>` : "Estimating…";
     const prog = s.running_progress || null;
+    const chType = ch?.type || "shorts";
     items.push({
       channel: ch?.name || s.running_channel || "Unknown",
+      type: chType,
       status: "generating",
       statusLabel: "● Generating",
       estimated: etaDisplay,
@@ -1191,8 +1193,10 @@ function renderQueue(s) {
       } else if (q.trigger && q.trigger.startsWith("batch-")) {
         statusLabel = `#${i + 1} batch`;
       }
+      const chType = ch?.type || "shorts";
       items.push({
         channel: ch?.name || q.channel_id || "Unknown",
+        type: chType,
         status: "queued",
         statusLabel,
         estimated: "~10-20 min",
@@ -1224,8 +1228,10 @@ function renderQueue(s) {
       actionHtml = "—";
     }
     const progressHtml = buildProgressHtml(item.progress, item.status);
+    const typeLabel = item.type === "long_video" ? "🎬 Long" : "📱 Shorts";
     tr.innerHTML = `
       <td>${esc(item.channel)}</td>
+      <td class="muted small">${typeLabel}</td>
       <td><span class="tag-${item.status}">${item.statusLabel}</span></td>
       <td class="muted small">${item.estimated}</td>
       <td>${progressHtml}</td>
@@ -1305,8 +1311,6 @@ async function refreshStatus() {
     const sel = $("runChannel"), cur = sel.value;
     sel.innerHTML = (s.channels || []).map((c) => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
     if (s.channels.some((c) => c.id === cur)) sel.value = cur;
-    // Batch job channel select
-    populateBatchJobChannels(s);
 
     // Key provider select
     const kp = $("newKeyProvider"), kcur = kp.value;
@@ -1321,7 +1325,6 @@ async function refreshStatus() {
     renderQuotaSummary(s);
     renderQueue(s);
     renderDrive(s);
-    renderBatchJobs(s);
   } catch (e) {
     $("statusPill").textContent = "offline";
   }
@@ -1394,10 +1397,19 @@ async function refreshVideos() {
       const ytLink = x.youtube_url
         ? `<a href="${esc(x.youtube_url)}" target="_blank" rel="noopener" title="Watch on YouTube">▶ Watch</a>`
         : `<span class="muted">—</span>`;
+      // Format time: upload time if uploaded, scheduled time if pending
+      let timeStr = "—";
+      if (x.uploaded && x.upload_time) {
+        const d = new Date(x.upload_time);
+        timeStr = d.toLocaleString(undefined, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'});
+      } else if (x.pending_upload && x.scheduled_time) {
+        const d = new Date(x.scheduled_time * 1000);
+        timeStr = `⏱ ${d.toLocaleString(undefined, {month:'short', day:'numeric', hour:'2-digit', minute:'2-digit'})}`;
+      }
       tr.innerHTML = `<td class="date">${esc(x.date.replace("_", " "))}${x.made_for ? `<span class="topic-cell">for ${esc(x.made_for)}</span>` : ""}</td>
         <td class="title-cell"><a href="/api/video/${encodeURIComponent(x.date)}" target="_blank" rel="noopener">${esc(x.title)}</a>
           <span class="topic-cell">${esc(x.topic)}${x.images ? ` · images: ${esc([...new Set(x.images)].join(", "))}` : ""}</span></td>
-        <td class="num">${fmtDur(x.duration)}</td><td class="yt-link">${ytLink}</td><td>${status}</td><td>${actionHtml}</td>`;
+        <td class="num">${fmtDur(x.duration)}</td><td class="muted small">${timeStr}</td><td class="yt-link">${ytLink}</td><td>${status}</td><td>${actionHtml}</td>`;
       // Upload button handler
       const uploadBtn = tr.querySelector(".video-upload-btn");
       if (uploadBtn) {
@@ -1457,100 +1469,6 @@ $("uploadBtn").onclick = async () => {
   flash($("runMsg"), `Uploaded ${res.uploaded} video(s) — see the log.`);
   refreshAll();
 };
-
-/* ============ BATCH OPERATIONS ============ */
-
-// Toggle custom niche field
-$("batchJobNiche").onchange = () => {
-  const show = $("batchJobNiche").value === "custom";
-  $("batchJobCustomNicheField").style.display = show ? "block" : "none";
-};
-
-// Create batch job
-$("batchJobCreateBtn").onclick = async () => {
-  const channel_id = $("batchJobChannel").value;
-  const niche = $("batchJobNiche").value;
-  const custom_niche = $("batchJobCustomNiche").value.trim();
-  const scenes = parseInt($("batchJobScenes").value) || 12;
-  const voice = $("batchJobVoice").value;
-  const instruction = $("batchJobInstruction").value.trim();
-  const count = parseInt($("batchJobCount").value) || 1;
-  const daily_limit = parseInt($("batchJobDailyLimit").value) || 5;
-  const privacy = $("batchJobPrivacy").value;
-  const made_for_kids = $("batchJobMadeForKids").checked;
-  const msgEl = $("batchJobMsg");
-
-  if (!channel_id) { msgEl.textContent = "✗ Select a channel."; return; }
-  if (niche === "custom" && !custom_niche) { msgEl.textContent = "✗ Enter custom niche description."; return; }
-
-  msgEl.textContent = "Creating batch job…";
-  const body = { channel_id, niche, scenes, voice, instruction, count, daily_limit, privacy, made_for_kids };
-  if (niche === "custom") body.custom_niche = custom_niche;
-
-  const res = await API.post("/api/batch-jobs", body);
-  if (res.ok) {
-    msgEl.textContent = `✓ Batch job created: ${res.job_id} (${count} videos, ${scenes} scenes each)`;
-    $("batchJobInstruction").value = "";
-  } else {
-    msgEl.textContent = `✗ ${res.error}`;
-  }
-  setTimeout(() => { msgEl.textContent = ""; }, 8000);
-  refreshStatus();
-};
-
-// Render batch job list
-function renderBatchJobs(s) {
-  const jobs = s.batch_jobs || [];
-  const list = $("batchJobList");
-  const empty = $("batchJobListEmpty");
-  if (!jobs || jobs.length === 0) {
-    list.innerHTML = "";
-    empty.classList.remove("hidden");
-    return;
-  }
-  empty.classList.add("hidden");
-  list.innerHTML = jobs.map(j => {
-    const ch = s.channels?.find(c => c.id === j.channel_id);
-    const pct = j.total > 0 ? Math.round(j.done / j.total * 100) : 0;
-    const statusIcon = j.status === "running" ? "▶" : j.status === "paused" ? "⏸" : j.status === "done" ? "✓" : j.status === "failed" ? "✗" : "⏳";
-    return `
-      <div class="card" style="margin-bottom:8px;padding:10px">
-        <div class="row" style="justify-content:space-between;align-items:center">
-          <div>
-            <strong>${statusIcon} ${esc(ch?.name || j.channel_id)}</strong>
-            <span class="muted small"> · ${j.niche} · ${j.scenes} scenes · ${j.done}/${j.total} videos</span>
-            <div class="progress-bar" style="margin-top:4px"><div class="progress-fill" style="width:${pct}%"></div></div>
-          </div>
-          <div>
-            ${j.status !== "done" ? `<button class="btn btn-small btn-danger batch-job-cancel" data-id="${esc(j.job_id)}">Cancel</button>` : ""}
-            <span class="muted small">ID: ${esc(j.job_id.slice(0,8))}</span>
-          </div>
-        </div>
-        ${j.current_video ? `<p class="hint small">Now: ${esc(j.current_video)}</p>` : ""}
-        ${j.error ? `<p class="hint" style="color:#f87171">✗ ${esc(j.error)}</p>` : ""}
-      </div>`;
-  }).join("");
-
-  // Bind cancel buttons
-  list.querySelectorAll(".batch-job-cancel").forEach(btn => {
-    btn.onclick = async () => {
-      const jobId = btn.dataset.id;
-      const res = await API.del(`/api/batch-jobs/${jobId}`);
-      if (res.ok) refreshStatus();
-    };
-  });
-}
-
-// Populate batch job channel select
-function populateBatchJobChannels(s) {
-  const sel = $("batchJobChannel");
-  if (!sel) return;
-  const cur = sel.value;
-  sel.innerHTML = (s.channels || []).filter(c => c.enabled).map(c =>
-    `<option value="${esc(c.id)}">${esc(c.name)}</option>`
-  ).join("");
-  if (s.channels.some(c => c.id === cur)) sel.value = cur;
-}
 
 /* ============ GOOGLE DRIVE BACKUP ============ */
 function renderDrive(s) {
