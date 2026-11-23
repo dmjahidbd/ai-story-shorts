@@ -9,16 +9,12 @@ from pathlib import Path
 BASE = "https://graph.facebook.com/v18.0"
 TOKEN_EXTEND = "https://graph.facebook.com/v18.0/oauth/access_token"
 
-# Meta OAuth scopes for Instagram posting (Facebook Login for Business flow)
-# These scopes work with the standard 'Instagram Graph API' product in Meta Developer Console
-# Note: instagram_basic is NOT deprecated — it is the correct scope for Facebook Login for Business
-# The instagram_business_* scopes are for 'Instagram Login' product (different flow)
+# Meta OAuth scopes for Instagram posting (Instagram Login flow)
+# These scopes work with 'Instagram API setup with Instagram login' product
+# Simpler than Facebook Login for Business — no Facebook Page required
 SCOPES = [
-    "instagram_basic",
-    "instagram_content_publish",
-    "pages_show_list",
-    "pages_read_engagement",
-    "pages_manage_posts",
+    "instagram_business_basic",
+    "instagram_business_content_publish",
 ]
 
 
@@ -98,24 +94,24 @@ def exchange_code_for_token(code: str, redirect_uri: str) -> dict | None:
         print(f"       meta token extend error: {e}")
         return None
 
-    # Step 3: Get Facebook user ID (Facebook Login for Business flow)
+    # Step 3: Get Instagram user ID (Instagram Login flow)
     ig_user_id = None
     ig_account_name = None
     try:
-        resp = requests.get(f"{BASE}/me", params={
+        # Instagram Login uses graph.instagram.com for user info
+        resp = requests.get("https://graph.instagram.com/me", params={
             "access_token": long_token,
-            "fields": "id,name",
+            "fields": "id,username",
         }, timeout=30)
-        fb_data = resp.json()
-        if "id" in fb_data:
-            ig_user_id = fb_data["id"]
-            ig_account_name = fb_data.get("name", "Facebook Account")
-            print(f"       meta Facebook user: {ig_user_id} ({ig_account_name})")
+        ig_data = resp.json()
+        if "id" in ig_data:
+            ig_user_id = ig_data["id"]
+            ig_account_name = ig_data.get("username", "Instagram Account")
+            print(f"       meta Instagram user: {ig_user_id} ({ig_account_name})")
     except Exception as e:
-        print(f"       meta FB user lookup error: {e}")
+        print(f"       meta IG user lookup error: {e}")
 
-    # Step 4: Get Facebook pages (optional — only if pages scopes are granted)
-    # Note: Instagram Business Login flow doesn't require Facebook Pages scopes
+    # Step 4: Get Facebook pages (optional — for Facebook posting)
     fb_pages = []
     try:
         resp = requests.get(f"{BASE}/me/accounts", params={
@@ -132,8 +128,8 @@ def exchange_code_for_token(code: str, redirect_uri: str) -> dict | None:
     fb_page_id = fb_pages[0]["id"] if fb_pages else None
     fb_page_token = fb_pages[0]["access_token"] if fb_pages else long_token
 
-    # Build account name from Facebook user info
-    account_name = ig_account_name or f"Facebook ({ig_user_id})" if ig_user_id else "Meta Account"
+    # Build account name from Instagram user info
+    account_name = ig_account_name or f"Instagram ({ig_user_id})" if ig_user_id else "Meta Account"
 
     return {
         "access_token": long_token,
