@@ -1839,19 +1839,19 @@ $("smSaveMeta").onclick = async () => {
 function loadSocialMediaSettings(s) {
   if (s && s.meta_app_id_set) {
     $("smMetaAppId").value = "***configured***";
+    $("smMetaAppSecret").value = "***configured***";
+    $("smMetaStatus").classList.remove("hidden");
+  } else {
+    $("smMetaAppId").value = "";
     $("smMetaAppSecret").value = "";
+    $("smMetaStatus").classList.add("hidden");
   }
 }
 
-// Connect Instagram (can add multiple accounts)
+// Connect Instagram (disabled — Instagram product not available in this Meta app)
 $("smConnectInstagram").onclick = async () => {
-  const metaAppId = $("smMetaAppId").value;
-  if (!metaAppId || metaAppId === "***configured***") {
-    // Meta credentials already saved, proceed
-  } else if (!metaAppId) {
-    flash($("smMetaMsg"), "Please save your Meta App credentials first.");
-    return;
-  }
+  flash($("smMetaMsg"), "Instagram posting is not available yet — the Instagram product is not enabled in your Meta app. Try connecting Facebook Pages instead.");
+  return;
   const res = await API.post("/api/social-media/connect", { platform: "instagram" });
   if (res.ok && res.url) {
     const currentCount = (status?.social_media?.instagram || []).length;

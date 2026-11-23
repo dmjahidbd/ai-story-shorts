@@ -307,17 +307,18 @@
     </div>
     <button id="smSaveMeta" class="btn btn-primary">Save Meta credentials</button>
     <p id="smMetaMsg" class="hint"></p>
+    <p id="smMetaStatus" class="tag-connected hidden">✓ Meta credentials configured</p>
   </div>
 
   <!-- Instagram Accounts -->
   <div class="card">
     <div class="card-header-row">
       <h3>📸 Instagram Accounts <span id="smIgCount" class="muted small hidden"></span></h3>
-      <button id="smConnectInstagram" class="btn btn-primary">+ Add Instagram</button>
+      <button id="smConnectInstagram" class="btn btn-primary" disabled>+ Add Instagram (unavailable)</button>
     </div>
     <p class="hint">You can add multiple Instagram accounts. Click "+ Add Instagram" to connect another account.</p>
     <div id="smInstagramList"></div>
-    <p id="smInstagramEmpty" class="hint">No Instagram accounts connected yet. Click "+ Add Instagram" to add your first one.</p>
+    <p id="smInstagramEmpty" class="hint">Instagram posting is not available yet — the Instagram product is not enabled in your Meta app. You can connect Facebook Pages instead.</p>
   </div>
 
   <!-- Facebook Accounts -->
@@ -477,6 +478,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=30"></script>
+<script src="/static/app.js?v=32"></script>
 </body>
 </html>
