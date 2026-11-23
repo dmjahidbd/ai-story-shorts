@@ -2804,11 +2804,10 @@ class ClipJobIn(BaseModel):
     clip_duration: int = 60
     language: str = ""
     channel_id: str = ""       # target channel for upload
-    auto_upload: bool = True   # auto-upload clips to channel
-    schedule: bool = True      # spread uploads across daily quota
+    upload_mode: str = "schedule"  # "save", "now", or "schedule"
 
 
-def _clip_worker(job_id, urls, num_clips, clip_duration, language, channel_id, job_data, auto_upload=True, schedule_uploads=True):
+def _clip_worker(job_id, urls, num_clips, clip_duration, language, channel_id, job_data, upload_mode="schedule"):
     """Background worker for clipping jobs — processes multiple URLs."""
     try:
         def progress(status, msg):
@@ -2871,23 +2870,26 @@ def _clip_worker(job_id, urls, num_clips, clip_duration, language, channel_id, j
         save_clip_jobs(load_clip_jobs())
         S.log(f"[clipping {job_id}] Done: {len(clip_info)} clips from {len(urls)} videos")
 
-        # Schedule or upload clips
-        if channel_id and clip_info and auto_upload:
+        # Schedule or upload clips based on upload_mode
+        if channel_id and clip_info:
             ch = get_channel(channel_id)
             if ch and is_connected(ch):
                 daily_count = ch.get("daily_video_count", 5)
                 today_done = _get_today_count(channel_id)
                 remaining = max(0, daily_count - today_done)
 
-                if schedule_uploads and remaining > 0:
-                    # Spread clips evenly across remaining daily slots
-                    _schedule_clip_uploads(channel_id, clip_info, remaining)
-                elif remaining <= 0:
-                    S.log(f"[clipping {job_id}] Daily quota reached ({today_done}/{daily_count}), scheduling for tomorrow")
-                    _schedule_clip_uploads(channel_id, clip_info, len(clip_info), start_tomorrow=True)
-                else:
+                if upload_mode == "save":
+                    S.log(f"[clipping {job_id}] Save only — {len(clip_info)} clips saved locally")
+                elif upload_mode == "now":
                     # Upload immediately
                     _upload_clips_now(channel_id, clip_info)
+                elif upload_mode == "schedule":
+                    if remaining > 0:
+                        # Spread clips evenly across remaining daily slots
+                        _schedule_clip_uploads(channel_id, clip_info, remaining)
+                    else:
+                        S.log(f"[clipping {job_id}] Daily quota reached ({today_done}/{daily_count}), scheduling for tomorrow")
+                        _schedule_clip_uploads(channel_id, clip_info, len(clip_info), start_tomorrow=True)
 
     except Exception as e:
         with S.lock:
@@ -3063,8 +3065,7 @@ def start_clipping(job: ClipJobIn):
         "clip_duration": job.clip_duration,
         "language": job.language,
         "channel_id": job.channel_id,
-        "auto_upload": job.auto_upload,
-        "schedule": job.schedule,
+        "upload_mode": job.upload_mode,
         "status": "starting",
         "message": f"Processing {len(urls)} video(s)...",
         "clips": [],
@@ -3076,7 +3077,7 @@ def start_clipping(job: ClipJobIn):
     t = threading.Thread(
         target=_clip_worker,
         args=(job_id, urls, job.num_clips, job.clip_duration, job.language, job.channel_id, jobs[job_id],
-              job.auto_upload, job.schedule),
+              job.upload_mode),
         daemon=True,
     )
     t.start()

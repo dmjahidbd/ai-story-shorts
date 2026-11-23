@@ -2665,11 +2665,11 @@ function createClipBox(channelId) {
     </div>
     <div class="clip-url-box-grid">
       <div class="field">
-        <label>Clips</label>
+        <label>Clips to extract</label>
         <input type="number" min="1" max="20" value="5" class="clip-count-input">
       </div>
       <div class="field">
-        <label>Length (sec)</label>
+        <label>Clip length (sec)</label>
         <input type="number" min="15" max="120" value="60" class="clip-duration-input">
       </div>
       <div class="field">
@@ -2686,13 +2686,18 @@ function createClipBox(channelId) {
           <option value="hi">Hindi</option>
         </select>
       </div>
+      <div class="field">
+        <label>After clipping</label>
+        <select class="clip-upload-mode-input">
+          <option value="schedule" selected>⏰ Schedule across the day</option>
+          <option value="now">⚡ Upload immediately</option>
+          <option value="save">💾 Save only (no upload)</option>
+        </select>
+      </div>
       ${channelField}
     </div>
     <div class="clip-url-box-actions">
-      <label class="check"><input type="checkbox" class="clip-auto-upload-input" checked> Auto-upload</label>
-      <label class="check"><input type="checkbox" class="clip-schedule-input" checked> Schedule uploads</label>
       <button class="btn btn-primary btn-small clip-start-btn">🎬 Clip</button>
-      <button class="btn btn-small clip-all-btn" style="display:none">📋 Clip All</button>
     </div>
     <p class="clip-url-box-msg"></p>
   `;
@@ -2721,8 +2726,7 @@ function createClipBox(channelId) {
     const clipDuration = parseInt(box.querySelector(".clip-duration-input").value) || 60;
     const language = box.querySelector(".clip-language-input").value;
     const channelId = box.dataset.channelId || (box.querySelector(".clip-channel-input")?.value || "");
-    const autoUpload = box.querySelector(".clip-auto-upload-input").checked;
-    const schedule = box.querySelector(".clip-schedule-input").checked;
+    const uploadMode = box.querySelector(".clip-upload-mode-input")?.value || "schedule";
 
     clipBtn.disabled = true;
     clipBtn.textContent = "⏳ Clipping...";
@@ -2731,7 +2735,7 @@ function createClipBox(channelId) {
     try {
       const res = await API.post("/api/clipping/start", {
         urls: [url], num_clips: numClips, clip_duration: clipDuration,
-        language, channel_id: channelId, auto_upload: autoUpload, schedule,
+        language, channel_id: channelId, upload_mode: uploadMode,
       });
       if (res.ok) {
         showBoxMsg(box, `✓ Job started! ~${numClips} clips expected.`, "ok");
