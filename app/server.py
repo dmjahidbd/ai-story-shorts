@@ -658,13 +658,28 @@ def _post_to_social_media(date_dir: Path, ch, meta):
         except Exception as e:
             S.log(f"Instagram post failed: {e}")
 
-    # Facebook
-    fb = ch.get("meta", {}).get("facebook")
-    if ch.get("post_to_facebook") and fb and fb.get("connected") and fb.get("fb_page_id"):
+    # Facebook — use channel's selected page, or fall back to channel meta
+    fb_page_id = ch.get("fb_page_id")  # per-channel selected page
+    fb_page_token = ""
+    if not fb_page_id:
+        fb = ch.get("meta", {}).get("facebook")
+        if fb and fb.get("connected") and fb.get("fb_page_id"):
+            fb_page_id = fb["fb_page_id"]
+            fb_page_token = fb.get("fb_page_token", "")
+    if ch.get("post_to_facebook") and fb_page_id:
+        # If no per-page token, get from social_media accounts
+        if not fb_page_token:
+            sm = get_social_media_accounts()
+            for acc in sm.get("facebook", []):
+                if acc.get("id") == fb_page_id:
+                    fb_page_token = acc.get("access_token", "")
+                    break
+            if not fb_page_token:
+                fb_page_token = ig.get("access_token", "") if ig else ""
         try:
             result = meta_posting.post_to_facebook(
                 str(video_path), caption,
-                fb["fb_page_id"], fb.get("fb_page_token") or ig.get("access_token") if ig else "")
+                fb_page_id, fb_page_token)
             if result:
                 S.log(f"posted to Facebook: {result.get('video_id')}")
                 # Save Facebook ID in uploads.json
@@ -1405,6 +1420,21 @@ def oauth_paste(cid: str, o: OAuthIn):
 
 class ClientSecretIn(BaseModel):
     content: str
+
+
+class FbPageIn(BaseModel):
+    fb_page_id: str
+
+
+@app.post("/api/channels/{cid}/fb-page")
+def set_channel_fb_page(cid: str, req: FbPageIn):
+    """Set which Facebook Page this channel posts to."""
+    ch = S.channels.get(cid)
+    if not ch:
+        return {"ok": False, "error": "Channel not found"}
+    ch["fb_page_id"] = req.fb_page_id
+    save_config()
+    return {"ok": True}
 
 
 @app.post("/api/channels/{cid}/client-secret")
