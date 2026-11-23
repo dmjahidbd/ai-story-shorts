@@ -557,3 +557,74 @@ details.adv summary { cursor: pointer; font-size: 0.68rem; color: var(--muted); 
   border-radius: 6px; margin-bottom: 0.5rem; flex-wrap: wrap;
 }
 .batch-bar select, .batch-bar input { width: auto; max-width: 200px; }
+
+/* ---- Clip URL boxes ---- */
+.clip-url-box {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.6rem 0.7rem;
+  margin-bottom: 0.5rem;
+}
+.clip-url-box-header {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.4rem;
+}
+.clip-url-box-header .box-num {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--gold);
+  min-width: 1.5rem;
+}
+.clip-url-box-header input {
+  flex: 1;
+  min-width: 0;
+}
+.clip-url-box-header .btn-remove-box {
+  background: none;
+  border: none;
+  color: var(--red);
+  cursor: pointer;
+  font-size: 1rem;
+  padding: 0.1rem 0.3rem;
+  line-height: 1;
+}
+.clip-url-box-header .btn-remove-box:hover {
+  color: #ff8080;
+}
+.clip-url-box-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px), 1fr);
+  gap: 0.4rem;
+  margin-bottom: 0.4rem;
+}
+.clip-url-box-grid .field {
+  margin-bottom: 0;
+}
+.clip-url-box-grid .field label {
+  font-size: 0.6rem;
+}
+.clip-url-box-grid .field input,
+.clip-url-box-grid .field select {
+  padding: 0.3rem 0.4rem;
+  font-size: 0.72rem;
+}
+.clip-url-box-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.clip-url-box-actions .check {
+  font-size: 0.65rem;
+  margin-top: 0;
+}
+.clip-url-box-msg {
+  font-size: 0.65rem;
+  margin-top: 0.2rem;
+  color: var(--muted);
+}
+.clip-url-box-msg.ok { color: var(--green); }
+.clip-url-box-msg.err { color: var(--red); }

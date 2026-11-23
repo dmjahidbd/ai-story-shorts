@@ -379,52 +379,17 @@
 <section class="main-section">
   <div class="section-header">
     <h2>🎞 Clipping Story</h2>
-    <p class="hint">Paste multiple long video links (one per line). AI will find the best moments, clip them into reels, and auto-upload to your connected channels with scheduled timing.</p>
+    <p class="hint">Add long video links, one per box. Each box clips independently and auto-uploads to your connected channels.</p>
   </div>
 
-  <!-- New Clip Job -->
+  <!-- Video URL Boxes -->
   <div class="card">
-    <h3>📥 Create New Clip Job</h3>
-    <div class="field">
-      <label for="clipUrls">Video URLs (one per line)</label>
-      <textarea id="clipUrls" rows="4" placeholder="https://youtube.com/watch?v=...&#10;https://facebook.com/video/...&#10;https://tiktok.com/@user/video/..."></textarea>
+    <div class="card-header-row">
+      <h3>📥 Video Links</h3>
+      <button id="addClipUrl" class="btn btn-primary">+ Add Video</button>
     </div>
-    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px),1fr);gap:12px">
-      <div class="field">
-        <label for="clipCount">Clips per video</label>
-        <input id="clipCount" type="number" min="1" max="20" value="5">
-      </div>
-      <div class="field">
-        <label for="clipDuration">Clip length (seconds)</label>
-        <input id="clipDuration" type="number" min="15" max="120" value="60">
-      </div>
-      <div class="field">
-        <label for="clipLanguage">Language</label>
-        <select id="clipLanguage">
-          <option value="">Auto-detect</option>
-          <option value="en">English</option>
-          <option value="bn">Bengali</option>
-          <option value="ro">Romanian</option>
-          <option value="es">Spanish</option>
-          <option value="fr">French</option>
-          <option value="de">German</option>
-          <option value="ar">Arabic</option>
-          <option value="hi">Hindi</option>
-        </select>
-      </div>
-      <div class="field">
-        <label for="clipChannel">Upload to channel</label>
-        <select id="clipChannel">
-          <option value="">— Save only —</option>
-        </select>
-      </div>
-    </div>
-    <div style="display:flex;gap:16px;flex-wrap:wrap;margin:12px 0">
-      <label class="check"><input type="checkbox" id="clipAutoUpload" checked> Auto-upload to YouTube</label>
-      <label class="check"><input type="checkbox" id="clipSchedule" checked> Schedule uploads (spread across daily quota)</label>
-    </div>
-    <button id="startClipping" class="btn btn-primary btn-lg">🎬 Start Clipping</button>
-    <p id="clipMsg" class="hint"></p>
+    <p class="hint">Each video link gets its own settings. Click "+ Add Video" to add more links.</p>
+    <div id="clipUrlBoxes"></div>
   </div>
 
   <!-- Active Clip Jobs -->
@@ -578,6 +543,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=45"></script>
+<script src="/static/app.js?v=46"></script>
 </body>
 </html>

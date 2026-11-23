@@ -2271,43 +2271,148 @@ function populateClipChannels() {
   sel.value = current;
 }
 
-// Start clipping
-const startClippingBtn = $("startClipping");
-if (startClippingBtn) {
-  startClippingBtn.onclick = async () => {
-  const urlsText = $("clipUrls").value.trim();
-  if (!urlsText) { flash($("clipMsg"), "Enter at least one video URL"); return; }
-  const urls = urlsText.split("\n").map(u => u.trim()).filter(u => u.length > 0);
-  if (urls.length === 0) { flash($("clipMsg"), "Enter at least one video URL"); return; }
-  const numClips = parseInt($("clipCount").value) || 5;
-  const clipDuration = parseInt($("clipDuration").value) || 60;
-  const language = $("clipLanguage").value;
-  const channelId = $("clipChannel").value;
-  const autoUpload = $("clipAutoUpload").checked;
-  const schedule = $("clipSchedule").checked;
+// Clipping Story — per-box URL system
+let clipBoxCounter = 0;
 
-  $("startClipping").disabled = true;
-  $("startClipping").textContent = "⏳ Starting...";
+function createClipBox() {
+  clipBoxCounter++;
+  const boxId = `clipBox${clipBoxCounter}`;
+  const box = document.createElement("div");
+  box.className = "clip-url-box";
+  box.id = boxId;
+  box.innerHTML = `
+    <div class="clip-url-box-header">
+      <span class="box-num">#${clipBoxCounter}</span>
+      <input type="text" placeholder="https://youtube.com/watch?v=... or any video link" class="clip-url-input">
+      <button class="btn-remove-box" title="Remove" onclick="removeClipBox('${boxId}')">✕</button>
+    </div>
+    <div class="clip-url-box-grid">
+      <div class="field">
+        <label>Clips</label>
+        <input type="number" min="1" max="20" value="5" class="clip-count-input">
+      </div>
+      <div class="field">
+        <label>Length (sec)</label>
+        <input type="number" min="15" max="120" value="60" class="clip-duration-input">
+      </div>
+      <div class="field">
+        <label>Language</label>
+        <select class="clip-language-input">
+          <option value="">Auto-detect</option>
+          <option value="en">English</option>
+          <option value="bn">Bengali</option>
+          <option value="ro">Romanian</option>
+          <option value="es">Spanish</option>
+          <option value="fr">French</option>
+          <option value="de">German</option>
+          <option value="ar">Arabic</option>
+          <option value="hi">Hindi</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Channel</label>
+        <select class="clip-channel-input">
+          <option value="">— Save only —</option>
+        </select>
+      </div>
+    </div>
+    <div class="clip-url-box-actions">
+      <label class="check"><input type="checkbox" class="clip-auto-upload-input" checked> Auto-upload</label>
+      <label class="check"><input type="checkbox" class="clip-schedule-input" checked> Schedule uploads</label>
+      <button class="btn btn-primary btn-small clip-start-btn">🎬 Clip</button>
+      <button class="btn btn-small clip-all-btn" style="display:none">📋 Clip All</button>
+    </div>
+    <p class="clip-url-box-msg"></p>
+  `;
 
-  try {
-    const res = await API.post("/api/clipping/start", {
-      urls, num_clips: numClips, clip_duration: clipDuration,
-      language, channel_id: channelId, auto_upload: autoUpload, schedule,
+  // Populate channel dropdown
+  const channelSel = box.querySelector(".clip-channel-input");
+  if (status && status.channels) {
+    status.channels.forEach(ch => {
+      if (ch.youtube_channel_id) {
+        const opt = document.createElement("option");
+        opt.value = ch.id;
+        opt.textContent = ch.name;
+        channelSel.appendChild(opt);
+      }
     });
-    if (res.ok) {
-      const count = res.url_count || urls.length;
-      flash($("clipMsg"), `✓ Job started! Processing ${count} video(s) — ${count * numClips} clips expected.`);
-      $("clipUrls").value = "";
-    } else {
-      flash($("clipMsg"), `✗ ${res.error || "Failed"}`);
-    }
-  } catch (e) {
-    flash($("clipMsg"), `✗ ${e.message}`);
   }
 
-  $("startClipping").disabled = false;
-  $("startClipping").textContent = "🎬 Start Clipping";
+  // Clip button handler
+  const clipBtn = box.querySelector(".clip-start-btn");
+  clipBtn.onclick = async () => {
+    const url = box.querySelector(".clip-url-input").value.trim();
+    if (!url) { showBoxMsg(box, "Enter a video URL", "err"); return; }
+    const numClips = parseInt(box.querySelector(".clip-count-input").value) || 5;
+    const clipDuration = parseInt(box.querySelector(".clip-duration-input").value) || 60;
+    const language = box.querySelector(".clip-language-input").value;
+    const channelId = box.querySelector(".clip-channel-input").value;
+    const autoUpload = box.querySelector(".clip-auto-upload-input").checked;
+    const schedule = box.querySelector(".clip-schedule-input").checked;
+
+    clipBtn.disabled = true;
+    clipBtn.textContent = "⏳ Clipping...";
+    showBoxMsg(box, "Starting...");
+
+    try {
+      const res = await API.post("/api/clipping/start", {
+        urls: [url], num_clips: numClips, clip_duration: clipDuration,
+        language, channel_id: channelId, auto_upload: autoUpload, schedule,
+      });
+      if (res.ok) {
+        showBoxMsg(box, `✓ Job started! ~${numClips} clips expected.`, "ok");
+        box.querySelector(".clip-url-input").value = "";
+      } else {
+        showBoxMsg(box, `✗ ${res.error || "Failed"}`, "err");
+      }
+    } catch (e) {
+      showBoxMsg(box, `✗ ${e.message}`, "err");
+    }
+
+    clipBtn.disabled = false;
+    clipBtn.textContent = "🎬 Clip";
   };
+
+  return box;
+}
+
+function removeClipBox(boxId) {
+  const box = document.getElementById(boxId);
+  if (box) box.remove();
+  renumberClipBoxes();
+}
+
+function renumberClipBoxes() {
+  const boxes = document.querySelectorAll(".clip-url-box");
+  boxes.forEach((box, i) => {
+    box.querySelector(".box-num").textContent = `#${i + 1}`;
+  });
+}
+
+function showBoxMsg(box, msg, type) {
+  const el = box.querySelector(".clip-url-box-msg");
+  el.textContent = msg;
+  el.className = "clip-url-box-msg" + (type ? ` ${type}` : "");
+}
+
+// Add clip URL box button
+const addClipUrlBtn = $("addClipUrl");
+if (addClipUrlBtn) {
+  addClipUrlBtn.onclick = () => {
+    const container = $("clipUrlBoxes");
+    if (container) {
+      const box = createClipBox();
+      container.appendChild(box);
+    }
+  };
+}
+
+// Initialize with one box
+function initClipBoxes() {
+  const container = $("clipUrlBoxes");
+  if (container && container.children.length === 0) {
+    container.appendChild(createClipBox());
+  }
 }
 
 // Render active clip jobs
@@ -2408,7 +2513,7 @@ async function uploadClipNow(clipPath) {
 const _origRefreshAll = refreshAll;
 refreshAll = async () => {
   await _origRefreshAll();
-  populateClipChannels();
+  initClipBoxes();
   renderClipJobs();
   renderClipVideos();
 };
