@@ -2249,3 +2249,137 @@ $("musicUpload").onclick = async () => {
   $("musicFile").value = "";
   flash($("musicMsg"), "✓ Uploaded");
 };
+
+/* ============ CLIPPING STORY ============ */
+
+// Populate channel dropdown for clipping
+function populateClipChannels() {
+  const sel = $("clipChannel");
+  if (!sel) return;
+  const current = sel.value;
+  sel.innerHTML = '<option value="">— Save only —</option>';
+  if (status && status.channels) {
+    status.channels.forEach(ch => {
+      if (ch.youtube_channel_id) {
+        const opt = document.createElement("option");
+        opt.value = ch.id;
+        opt.textContent = ch.name;
+        sel.appendChild(opt);
+      }
+    });
+  }
+  sel.value = current;
+}
+
+// Start clipping
+$("startClipping")?.onclick = async () => {
+  const url = $("clipUrl").value.trim();
+  if (!url) { flash($("clipMsg"), "Enter a video URL"); return; }
+  const numClips = parseInt($("clipCount").value) || 5;
+  const clipDuration = parseInt($("clipDuration").value) || 60;
+  const language = $("clipLanguage").value;
+  const channelId = $("clipChannel").value;
+
+  $("startClipping").disabled = true;
+  $("startClipping").textContent = "⏳ Starting...";
+
+  try {
+    const res = await API.post("/api/clipping/start", {
+      url, num_clips: numClips, clip_duration: clipDuration,
+      language, channel_id: channelId,
+    });
+    if (res.ok) {
+      flash($("clipMsg"), `✓ Job started! Processing in background.`);
+      $("clipUrl").value = "";
+    } else {
+      flash($("clipMsg", `✗ ${res.error || "Failed"}`));
+    }
+  } catch (e) {
+    flash($("clipMsg"), `✗ ${e.message}`);
+  }
+
+  $("startClipping").disabled = false;
+  $("startClipping").textContent = "🎬 Start Clipping";
+};
+
+// Render active clip jobs
+function renderClipJobs() {
+  const list = $("clipJobList");
+  const empty = $("clipJobEmpty");
+  if (!list) return;
+
+  API.get("/api/clipping/jobs").then(r => {
+    const jobs = r.jobs || [];
+    const active = jobs.filter(j => !["done", "error"].includes(j.status));
+    const recent = jobs.filter(j => ["done", "error"].includes(j.status)).slice(-3);
+    const show = [...active, ...recent].slice(-5);
+
+    if (show.length === 0) {
+      list.innerHTML = "";
+      empty.style.display = "";
+      return;
+    }
+    empty.style.display = "none";
+
+    list.innerHTML = show.map(j => {
+      const statusIcon = j.status === "done" ? "✅" : j.status === "error" ? "❌" : "⏳";
+      const urlShort = (j.url || "").replace(/https?:\/\//, "").substring(0, 60);
+      return `
+        <div class="card" style="padding:0.75rem;margin-bottom:0.5rem;">
+          <div style="display:flex;justify-content:space-between;align-items:center">
+            <div>
+              <strong>${statusIcon} ${esc(j.message || j.status)}</strong>
+              <p class="muted small">${esc(urlShort)}</p>
+            </div>
+            <span class="muted small">${j.num_clips} clips · ${j.clip_duration}s each</span>
+          </div>
+        </div>
+      `;
+    }).join("");
+  });
+}
+
+// Render completed clips
+function renderClipVideos() {
+  const rows = $("clipVideoRows");
+  const empty = $("clipVideoEmpty");
+  const count = $("clipVideoCount");
+  if (!rows) return;
+
+  API.get("/api/clipping/clips").then(r => {
+    const clips = r.clips || [];
+    if (clips.length === 0) {
+      rows.innerHTML = "";
+      empty.style.display = "";
+      count.textContent = "";
+      return;
+    }
+    empty.style.display = "none";
+    count.textContent = `(${clips.length})`;
+
+    rows.innerHTML = clips.map(c => {
+      const date = new Date(c.created_at * 1000).toLocaleDateString();
+      const duration = Math.round(c.end - c.start);
+      const source = (c.source_url || "").replace(/https?:\/\//, "").substring(0, 40);
+      return `
+        <tr>
+          <td>${date}</td>
+          <td>${esc(c.title || "Clip")}</td>
+          <td>${duration}s</td>
+          <td class="muted small">${esc(source)}</td>
+          <td>✅ Ready</td>
+          <td><button class="btn btn-small" onclick="alert('Download from server: ${esc(c.path)}')">📥</button></td>
+        </tr>
+      `;
+    }).join("");
+  });
+}
+
+// Add to polling loop
+const _origRefreshAll = refreshAll;
+refreshAll = async () => {
+  await _origRefreshAll();
+  populateClipChannels();
+  renderClipJobs();
+  renderClipVideos();
+};

@@ -117,6 +117,7 @@
     <button class="nav-item" data-page="shorts">📱 Shorts</button>
     <button class="nav-item" data-page="longvideo">🎬 Long Video</button>
     <button class="nav-item" data-page="socialmedia">📲 Social Media</button>
+    <button class="nav-item" data-page="clipping">🎞 Clipping Story</button>
   </nav>
 </header>
 
@@ -373,6 +374,82 @@
 </section>
 </div>
 
+<!-- ==================== CLIPPING STORY PAGE ==================== -->
+<div id="page-clipping" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>🎞 Clipping Story</h2>
+    <p class="hint">Paste a long video link (YouTube, Facebook, TikTok, etc.) and the AI will find the best moments, clip them into reels, and upload to your channels.</p>
+  </div>
+
+  <!-- New Clip Job -->
+  <div class="card">
+    <h3>📥 Create New Clip Job</h3>
+    <div class="field">
+      <label for="clipUrl">Video URL</label>
+      <input id="clipUrl" type="text" placeholder="https://youtube.com/watch?v=... or any video link">
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px),1fr);gap:12px">
+      <div class="field">
+        <label for="clipCount">Number of clips</label>
+        <input id="clipCount" type="number" min="1" max="20" value="5">
+      </div>
+      <div class="field">
+        <label for="clipDuration">Clip length (seconds)</label>
+        <input id="clipDuration" type="number" min="15" max="120" value="60">
+      </div>
+      <div class="field">
+        <label for="clipLanguage">Language</label>
+        <select id="clipLanguage">
+          <option value="">Auto-detect</option>
+          <option value="en">English</option>
+          <option value="bn">Bengali</option>
+          <option value="ro">Romanian</option>
+          <option value="es">Spanish</option>
+          <option value="fr">French</option>
+          <option value="de">German</option>
+          <option value="ar">Arabic</option>
+          <option value="hi">Hindi</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="clipChannel">Upload to channel</label>
+        <select id="clipChannel">
+          <option value="">— Save only —</option>
+        </select>
+      </div>
+    </div>
+    <button id="startClipping" class="btn btn-primary btn-lg">🎬 Start Clipping</button>
+    <p id="clipMsg" class="hint"></p>
+  </div>
+
+  <!-- Active Clip Jobs -->
+  <div class="card">
+    <h3>⏳ Active Clip Jobs</h3>
+    <div id="clipJobList"></div>
+    <p id="clipJobEmpty" class="hint">No active clip jobs.</p>
+  </div>
+
+  <!-- Completed Clips -->
+  <div class="card card-videos">
+    <h3>✅ Completed Clips <span id="clipVideoCount" class="muted small"></span></h3>
+    <div class="scroll-container" id="clipVideoScrollContainer">
+      <div class="scroll-handle" id="clipVideoScrollHandle">↕</div>
+      <div class="scroll-content" id="clipVideoScrollContent">
+        <table>
+          <thead>
+            <tr><th>Made</th><th>Title</th><th>Length</th><th>Source</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody id="clipVideoRows"></tbody>
+        </table>
+        <p id="clipVideoEmpty" class="hint hidden">No clips yet.</p>
+      </div>
+    </div>
+  </div>
+
+</section>
+</div>
+
 <!-- SETTINGS PANEL (collapsible overlay) -->
 <div id="settingsPanel" class="settings-panel hidden">
   <div class="settings-overlay"></div>
@@ -497,6 +574,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=42"></script>
+<script src="/static/app.js?v=43"></script>
 </body>
 </html>

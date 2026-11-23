@@ -2776,6 +2776,167 @@ def _start():
     S.log("studio backend started" + (" (login required)" if AUTH_HASH else " — open http://localhost:8000"))
 
 
+# ---------------------------------------------------------------------------
+# Clipping Story Endpoints
+# ---------------------------------------------------------------------------
+
+CLIP_JOBS_FILE = ROOT / "clip_jobs.json"
+
+
+def load_clip_jobs():
+    return load_json(CLIP_JOBS_FILE, {})
+
+
+def save_clip_jobs(jobs):
+    save_json(CLIP_JOBS_FILE, jobs)
+
+
+class ClipJobIn(BaseModel):
+    url: str
+    num_clips: int = 5
+    clip_duration: int = 60
+    language: str = ""
+    channel_id: str = ""
+
+
+def _clip_worker(job_id, url, num_clips, clip_duration, language, channel_id, job_data):
+    """Background worker for clipping jobs."""
+    try:
+        def progress(status, msg):
+            with S.lock:
+                job_data["status"] = status
+                job_data["message"] = msg
+                job_data["updated_at"] = time.time()
+            save_clip_jobs(load_clip_jobs())
+            S.log(f"[clipping {job_id}] {msg}")
+
+        from clipping_pipeline import process_video
+        from pipeline import llm_json as pipeline_llm_json
+        from config import load_config
+
+        cfg = load_config()
+        output_dir = str(ROOT / "output")
+
+        clips = process_video(
+            url, output_dir, num_clips, clip_duration,
+            language or None,
+            llm_json=lambda prompt, check=None: pipeline_llm_json(cfg, prompt, check=check),
+            progress_cb=progress,
+        )
+
+        # Save clips info
+        clip_info = []
+        for c in clips:
+            clip_info.append({
+                "path": c["path"],
+                "title": c["title"],
+                "start": c["start"],
+                "end": c["end"],
+                "score": c.get("score", 0),
+                "created_at": time.time(),
+            })
+
+        with S.lock:
+            job_data["status"] = "done"
+            job_data["message"] = f"Created {len(clips)} clips"
+            job_data["clips"] = clip_info
+            job_data["completed_at"] = time.time()
+
+        save_clip_jobs(load_clip_jobs())
+        S.log(f"[clipping {job_id}] Done: {len(clips)} clips")
+
+        # Upload to channel if specified
+        if channel_id and clip_info:
+            for ci in clip_info:
+                try:
+                    upload_clip_to_channel(channel_id, ci)
+                except Exception as e:
+                    S.log(f"[clipping {job_id}] Upload failed: {e}")
+
+    except Exception as e:
+        with S.lock:
+            job_data["status"] = "error"
+            job_data["message"] = str(e)[:500]
+        save_clip_jobs(load_clip_jobs())
+        S.log(f"[clipping {job_id}] Error: {e}")
+
+
+def upload_clip_to_channel(channel_id, clip_info):
+    """Upload a clipped video to a YouTube channel."""
+    ch = get_channel(channel_id)
+    if not ch or not is_connected(ch):
+        return
+    yt = get_youtube(ch)
+    if not yt:
+        return
+    title = clip_info["title"][:100]
+    yt.upload(clip_info["path"], title, title, "shorts", ch.get("privacy", "public"), ch.get("made_for_kids", False))
+
+
+@app.post("/api/clipping/start")
+def start_clipping(job: ClipJobIn):
+    """Start a new clipping job."""
+    if not job.url.strip():
+        return {"ok": False, "error": "video URL required"}
+
+    import uuid
+    job_id = str(uuid.uuid4())[:8]
+    jobs = load_clip_jobs()
+    jobs[job_id] = {
+        "id": job_id,
+        "url": job.url,
+        "num_clips": job.num_clips,
+        "clip_duration": job.clip_duration,
+        "language": job.language,
+        "channel_id": job.channel_id,
+        "status": "starting",
+        "message": "Starting...",
+        "clips": [],
+        "created_at": time.time(),
+        "updated_at": time.time(),
+    }
+    save_clip_jobs(jobs)
+
+    t = threading.Thread(
+        target=_clip_worker,
+        args=(job_id, job.url, job.num_clips, job.clip_duration, job.language, job.channel_id, jobs[job_id]),
+        daemon=True,
+    )
+    t.start()
+
+    return {"ok": True, "job_id": job_id}
+
+
+@app.get("/api/clipping/jobs")
+def get_clipping_jobs():
+    """Get all clipping jobs."""
+    jobs = load_clip_jobs()
+    # Clean up old jobs (>7 days)
+    now = time.time()
+    to_remove = [jid for jid, j in jobs.items()
+                 if j.get("status") in ("done", "error") and now - j.get("completed_at", j.get("created_at", 0)) > 604800]
+    for jid in to_remove:
+        del jobs[jid]
+    if to_remove:
+        save_clip_jobs(jobs)
+
+    return {"jobs": list(jobs.values())}
+
+
+@app.get("/api/clipping/clips")
+def get_clipping_clips():
+    """Get all completed clips from all jobs."""
+    jobs = load_clip_jobs()
+    clips = []
+    for j in jobs.values():
+        for c in j.get("clips", []):
+            c["job_id"] = j["id"]
+            c["source_url"] = j.get("url", "")
+            clips.append(c)
+    clips.sort(key=lambda c: c.get("created_at", 0), reverse=True)
+    return {"clips": clips}
+
+
 if __name__ == "__main__":
     if "--hash-password" in sys.argv:
         import getpass
