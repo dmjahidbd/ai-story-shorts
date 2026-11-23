@@ -1207,6 +1207,7 @@ def status():
         "drive_connected": drive_backup.is_connected(),
         "meta_app_id_set": bool(os.environ.get("META_APP_ID") or cfg().get("meta_app_id")),
         "batch_jobs": load_batch_jobs(),
+        "social_media": get_social_media_accounts(),
     }
 
 
@@ -1640,7 +1641,7 @@ def meta_connect(cid: str, request: Request):
 
 @app.get("/meta/oauth2callback")
 def meta_oauth_callback(request: Request):
-    """Handle Meta OAuth callback."""
+    """Handle Meta OAuth callback — saves to both channel (old flow) and social_media.json (new Social Media page)."""
     from urllib.parse import urlparse, parse_qs
     text = str(request.url)
     is_url = "://" in text or text.startswith("localhost")
@@ -1651,51 +1652,108 @@ def meta_oauth_callback(request: Request):
         code = (q.get("code") or [""])[0]
         state = (q.get("state") or [None])[0]
         entry = _META_OAUTH.get(state) if state else None
-        if not entry:
+        # Check if this is from the Social Media page (no channel entry)
+        is_social_media_page = getattr(S, "_meta_platform", None) is not None and not entry
+        if not entry and not is_social_media_page:
             msg = "✗ Sign-in expired — click Connect again"
         elif not code:
             msg = "✗ No code found"
         else:
-            cid, _ = entry
-            ch = get_channel(cid)
-            if not ch:
-                msg = "✗ Channel not found"
-            else:
-                try:
-                    host = (request.headers.get("host") or "").split(":")[0]
-                    local = host in ("localhost", "127.0.0.1")
-                    if local:
-                        redirect = f"http://{host}:{request.url.port or 80}/meta/oauth2callback"
+            try:
+                host = (request.headers.get("host") or "").split(":")[0]
+                local = host in ("localhost", "127.0.0.1")
+                if local:
+                    redirect = f"http://{host}:{request.url.port or 80}/meta/oauth2callback"
+                else:
+                    redirect = f"https://{host}/meta/oauth2callback"
+                token_data = meta_posting.exchange_code_for_token(code, redirect)
+                if not token_data:
+                    msg = "✗ Meta rejected the code"
+                else:
+                    # Save to social_media.json (Social Media page accounts)
+                    sm = get_social_media_accounts()
+                    
+                    # Instagram account
+                    ig_user_id = token_data.get("ig_user_id", "")
+                    ig_name = token_data.get("ig_username", "Instagram")
+                    if ig_user_id:
+                        # Check if already exists
+                        existing = [a for a in sm["instagram"] if a["id"] == ig_user_id]
+                        if existing:
+                            existing[0].update({
+                                "name": ig_name,
+                                "username": token_data.get("ig_username", ""),
+                                "access_token": token_data["access_token"],
+                                "token_expires_at": token_data.get("token_expires_at"),
+                            })
+                        else:
+                            sm["instagram"].append({
+                                "id": ig_user_id,
+                                "name": ig_name,
+                                "username": token_data.get("ig_username", ""),
+                                "access_token": token_data["access_token"],
+                                "token_expires_at": token_data.get("token_expires_at"),
+                            })
+                    
+                    # Facebook pages
+                    fb_pages = token_data.get("fb_pages", [])
+                    for page in fb_pages:
+                        page_id = page.get("id", "")
+                        page_name = page.get("name", "Facebook Page")
+                        if page_id:
+                            existing = [a for a in sm["facebook"] if a["id"] == page_id]
+                            if existing:
+                                existing[0].update({
+                                    "name": page_name,
+                                    "page_id": page_id,
+                                    "page_token": page.get("access_token", token_data.get("access_token", "")),
+                                })
+                            else:
+                                sm["facebook"].append({
+                                    "id": page_id,
+                                    "name": page_name,
+                                    "page_id": page_id,
+                                    "page_token": page.get("access_token", token_data.get("access_token", "")),
+                                })
+                    
+                    save_social_media_accounts(sm)
+                    
+                    # Also save to channel if from old flow
+                    if entry:
+                        cid, _ = entry
+                        ch = get_channel(cid)
+                        if ch:
+                            chs = load_channels()
+                            for c in chs:
+                                if c["id"] == cid:
+                                    c.setdefault("meta", {})
+                                    c["meta"]["instagram"] = {
+                                        "connected": True,
+                                        "access_token": token_data["access_token"],
+                                        "ig_user_id": ig_user_id,
+                                        "token_expires_at": token_data.get("token_expires_at"),
+                                    }
+                                    c["meta"]["facebook"] = {
+                                        "connected": True,
+                                        "fb_page_id": token_data.get("fb_page_id"),
+                                        "fb_page_token": token_data.get("fb_page_token"),
+                                        "fb_pages": fb_pages,
+                                    }
+                            save_channels(chs)
+                            for k in list(_META_OAUTH.keys()):
+                                _META_OAUTH.pop(k, None)
+                            S.log(f"Meta connected for channel '{ch['name']}'")
+                            msg = "✓ Instagram & Facebook connected"
+                        else:
+                            msg = "✗ Channel not found"
                     else:
-                        redirect = f"https://{host}/meta/oauth2callback"
-                    token_data = meta_posting.exchange_code_for_token(code, redirect)
-                    if not token_data:
-                        msg = "✗ Meta rejected the code"
-                    else:
-                        # Save token data in channel
-                        chs = load_channels()
-                        for c in chs:
-                            if c["id"] == cid:
-                                c.setdefault("meta", {})
-                                c["meta"]["instagram"] = {
-                                    "connected": True,
-                                    "access_token": token_data["access_token"],
-                                    "ig_user_id": token_data.get("ig_user_id"),
-                                    "token_expires_at": token_data.get("token_expires_at"),
-                                }
-                                c["meta"]["facebook"] = {
-                                    "connected": True,
-                                    "fb_page_id": token_data.get("fb_page_id"),
-                                    "fb_page_token": token_data.get("fb_page_token"),
-                                    "fb_pages": token_data.get("fb_pages", []),
-                                }
-                        save_channels(chs)
-                        for k in list(_META_OAUTH.keys()):
-                            _META_OAUTH.pop(k, None)
-                        S.log(f"Meta connected for channel '{ch['name']}'")
-                        msg = "✓ Instagram & Facebook connected"
-                except Exception as e:
-                    msg = f"✗ Meta error: {str(e)[:200]}"
+                        # Social Media page flow
+                        platform = getattr(S, "_meta_platform", "instagram")
+                        setattr(S, "_meta_platform", None)
+                        S.log(f"Social media account connected: {platform}")
+                        msg = f"✓ {platform.title()} connected"
+            except Exception as e:
+                msg = f"✗ Meta error: {str(e)[:200]}"
     payload = json.dumps({"type": "meta-signin", "ok": msg.startswith("✓"), "message": msg})
     return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Meta Sign In</title></head><body style="font-family:system-ui;padding:40px;text-align:center">
 <h2>{msg}</h2>
@@ -1743,6 +1801,104 @@ def set_meta_settings(s: MetaSettingsIn):
     save_json(CONFIG_FILE, c)
     S.log("Meta App ID/Secret saved")
     return {"ok": True}
+
+
+# ---------------------------------------------------------------- Social Media Page
+
+SOCIAL_MEDIA_FILE = ROOT / "social_media.json"
+
+
+def get_social_media_accounts():
+    """Load social media accounts from file."""
+    return load_json(SOCIAL_MEDIA_FILE, {"instagram": [], "facebook": [], "tiktok": []})
+
+
+def save_social_media_accounts(data):
+    """Save social media accounts to file."""
+    save_json(SOCIAL_MEDIA_FILE, data)
+
+
+def get_meta_oauth_url(platform):
+    """Build Meta OAuth URL for Instagram or Facebook."""
+    c = cfg()
+    app_id = c.get("meta_app_id", "")
+    if not app_id:
+        return None
+    redirect_uri = f"{os.environ.get('APP_BASE_URL', 'https://studio.dhakaexpressbd.net')}/meta/oauth2callback"
+    scope = "instagram_content_publish,instagram_basic,pages_read_engagement,pages_manage_posts,publish_to_groups"
+    if platform == "facebook":
+        scope = "pages_read_engagement,pages_manage_posts,publish_to_groups,instagram_basic,instagram_content_publish"
+    state = uuid.uuid4().hex
+    S._meta_state = state  # store for callback verification
+    return (f"https://www.facebook.com/v18.0/dialog/oauth"
+            f"?client_id={app_id}"
+            f"&redirect_uri={redirect_uri}"
+            f"&scope={scope}"
+            f"&state={state}"
+            f"&response_type=code")
+
+
+class SocialMediaConnectIn(BaseModel):
+    platform: str = "instagram"  # instagram, facebook, tiktok
+
+
+@app.post("/api/social-media/connect")
+def social_media_connect(req: SocialMediaConnectIn):
+    """Start OAuth flow for a social media platform."""
+    platform = req.platform.lower()
+    if platform in ("instagram", "facebook"):
+        url = get_meta_oauth_url(platform)
+        if not url:
+            return {"ok": False, "error": "Meta App credentials not configured. Please save them first."}
+        # Store the platform for the callback
+        S._meta_platform = platform
+        return {"ok": True, "url": url}
+    elif platform == "tiktok":
+        return {"ok": False, "error": "TikTok integration coming soon"}
+    return {"ok": False, "error": f"Unknown platform: {platform}"}
+
+
+class SocialMediaDisconnectIn(BaseModel):
+    platform: str
+    account_id: str
+
+
+@app.post("/api/social-media/disconnect")
+def social_media_disconnect(req: SocialMediaDisconnectIn):
+    """Remove a social media account."""
+    sm = get_social_media_accounts()
+    platform = req.platform.lower()
+    if platform in sm:
+        sm[platform] = [a for a in sm[platform] if a["id"] != req.account_id]
+        save_social_media_accounts(sm)
+        S.log(f"Disconnected {platform} account {req.account_id}")
+    # Also remove from channel links
+    chs = load_channels()
+    for ch in chs:
+        links = ch.get("social_media_links", {})
+        if platform in links:
+            links[platform] = [a for a in links[platform] if a != req.account_id]
+            ch["social_media_links"] = links
+    save_channels(chs)
+    return {"ok": True}
+
+
+class SocialMediaLinkIn(BaseModel):
+    channel_id: str
+    links: dict  # { "instagram": [account_ids], "facebook": [account_ids] }
+
+
+@app.post("/api/social-media/link")
+def social_media_link(req: SocialMediaLinkIn):
+    """Link social media accounts to a YouTube channel."""
+    chs = load_channels()
+    for ch in chs:
+        if ch["id"] == req.channel_id:
+            ch["social_media_links"] = req.links
+            save_channels(chs)
+            S.log(f"Social media links updated for channel {req.channel_id}")
+            return {"ok": True}
+    return {"ok": False, "error": "Channel not found"}
 
 
 @app.get("/oauth2callback")

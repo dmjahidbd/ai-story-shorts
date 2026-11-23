@@ -115,6 +115,7 @@
     <button class="nav-item active" data-page="home">🏠 Home</button>
     <button class="nav-item" data-page="shorts">📱 Shorts</button>
     <button class="nav-item" data-page="longvideo">🎬 Long Video</button>
+    <button class="nav-item" data-page="socialmedia">📲 Social Media</button>
   </nav>
 </header>
 
@@ -284,6 +285,74 @@
 </section>
 </div>
 
+<!-- ==================== SOCIAL MEDIA PAGE ==================== -->
+<div id="page-socialmedia" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>📲 Social Media</h2>
+    <p class="hint">Connect your social media accounts and link them to YouTube channels for auto-posting after upload.</p>
+  </div>
+
+  <!-- Meta App Settings -->
+  <div class="card">
+    <h3>Meta App Credentials</h3>
+    <p class="hint">Required for Instagram and Facebook posting. Get your App ID and Secret from <a href="https://developers.facebook.com" target="blank">developers.facebook.com</a>.</p>
+    <div class="field">
+      <label for="smMetaAppId">Meta App ID</label>
+      <input id="smMetaAppId" type="text" placeholder="Get from developers.facebook.com">
+    </div>
+    <div class="field">
+      <label for="smMetaAppSecret">Meta App Secret</label>
+      <input id="smMetaAppSecret" type="text" placeholder="App secret">
+    </div>
+    <button id="smSaveMeta" class="btn btn-primary">Save Meta credentials</button>
+    <p id="smMetaMsg" class="hint"></p>
+  </div>
+
+  <!-- Instagram Accounts -->
+  <div class="card">
+    <div class="card-header-row">
+      <h3>📸 Instagram Accounts</h3>
+      <button id="smConnectInstagram" class="btn btn-primary">Connect Instagram</button>
+    </div>
+    <p class="hint">Connect your Instagram Business or Creator accounts. Each account can be linked to multiple YouTube channels.</p>
+    <div id="smInstagramList"></div>
+    <p id="smInstagramEmpty" class="hint hidden">No Instagram accounts connected. Click "Connect Instagram" to add one.</p>
+  </div>
+
+  <!-- Facebook Accounts -->
+  <div class="card">
+    <div class="card-header-row">
+      <h3>👍 Facebook Pages</h3>
+      <button id="smConnectFacebook" class="btn btn-primary">Connect Facebook</button>
+    </div>
+    <p class="hint">Connect your Facebook Pages. Videos will be posted as Reels to the selected pages.</p>
+    <div id="smFacebookList"></div>
+    <p id="smFacebookEmpty" class="hint hidden">No Facebook Pages connected. Click "Connect Facebook" to add one.</p>
+  </div>
+
+  <!-- TikTok Accounts -->
+  <div class="card">
+    <div class="card-header-row">
+      <h3>🎵 TikTok Accounts</h3>
+      <button id="smConnectTikTok" class="btn btn-primary" disabled>Connect TikTok</button>
+    </div>
+    <p class="hint">TikTok posting coming soon. Requires a TikTok Developer account and app approval.</p>
+    <div id="smTikTokList"></div>
+    <p id="smTikTokEmpty" class="hint">TikTok integration not yet available.</p>
+  </div>
+
+  <!-- Linking Section -->
+  <div class="card">
+    <h3>🔗 Link Social Accounts to YouTube Channels</h3>
+    <p class="hint">Choose which social media accounts each YouTube channel should post to after uploading.</p>
+    <div id="smLinkingList"></div>
+    <p id="smLinkingEmpty" class="hint hidden">No YouTube channels found. Add channels on the Shorts or Long Video pages first.</p>
+  </div>
+
+</section>
+</div>
+
 <!-- SETTINGS PANEL (collapsible overlay) -->
 <div id="settingsPanel" class="settings-panel hidden">
   <div class="settings-overlay"></div>
@@ -408,6 +477,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=28"></script>
+<script src="/static/app.js?v=29"></script>
 </body>
 </html>

@@ -1824,6 +1824,232 @@ window.addEventListener("storage", (ev) => {
   }
 });
 
+/* ============ SOCIAL MEDIA PAGE ============ */
+
+// Meta settings on Social Media page
+$("smSaveMeta").onclick = async () => {
+  const msgEl = $("smMetaMsg");
+  const res = await API.post("/api/meta/settings", {
+    meta_app_id: $("smMetaAppId").value,
+    meta_app_secret: $("smMetaAppSecret").value,
+  });
+  flash(msgEl, res.ok ? "✓ Meta credentials saved" : `✗ ${res.error || "Failed"}`);
+};
+
+function loadSocialMediaSettings(s) {
+  if (s && s.meta_app_id_set) {
+    $("smMetaAppId").value = "***configured***";
+    $("smMetaAppSecret").value = "";
+  }
+}
+
+// Connect Instagram
+$("smConnectInstagram").onclick = async () => {
+  const metaAppId = $("smMetaAppId").value;
+  if (!metaAppId || metaAppId === "***configured***") {
+    // Meta credentials already saved, proceed
+  } else if (!metaAppId) {
+    flash($("smMetaMsg"), "Please save your Meta App credentials first.");
+    return;
+  }
+  const res = await API.post("/api/social-media/connect", { platform: "instagram" });
+  if (res.ok && res.url) {
+    const pop = window.open(res.url, "meta-signin", "width=520,height=680,menubar=no,toolbar=no,location=no");
+    if (!pop || pop.closed) {
+      flash($("smInstagramEmpty"), "Popup blocked — please allow popups for this site.");
+      return;
+    }
+    // Poll for connection
+    const start = Date.now();
+    const check = async () => {
+      if (Date.now() - start > 120000) return;
+      const st = await API.get("/api/status");
+      if (st.social_media && st.social_media.instagram && st.social_media.instagram.length > 0) {
+        refreshAll();
+        return;
+      }
+      setTimeout(check, 2000);
+    };
+    check();
+  } else {
+    flash($("smInstagramEmpty"), res.error || "Failed to start connection");
+  }
+};
+
+// Connect Facebook
+$("smConnectFacebook").onclick = async () => {
+  const res = await API.post("/api/social-media/connect", { platform: "facebook" });
+  if (res.ok && res.url) {
+    const pop = window.open(res.url, "meta-signin", "width=520,height=680,menubar=no,toolbar=no,location=no");
+    if (!pop || pop.closed) {
+      flash($("smFacebookEmpty"), "Popup blocked — please allow popups for this site.");
+      return;
+    }
+    const start = Date.now();
+    const check = async () => {
+      if (Date.now() - start > 120000) return;
+      const st = await API.get("/api/status");
+      if (st.social_media && st.social_media.facebook && st.social_media.facebook.length > 0) {
+        refreshAll();
+        return;
+      }
+      setTimeout(check, 2000);
+    };
+    check();
+  } else {
+    flash($("smFacebookEmpty"), res.error || "Failed to start connection");
+  }
+};
+
+// Render social media accounts
+function renderSocialMediaAccounts(s) {
+  const sm = s?.social_media || {};
+  
+  // Instagram
+  const igList = $("smInstagramList");
+  const igEmpty = $("smInstagramEmpty");
+  const igAccounts = sm.instagram || [];
+  if (igAccounts.length > 0) {
+    igEmpty.classList.add("hidden");
+    igList.innerHTML = igAccounts.map(acc => `
+      <div class="channel-card" style="margin-bottom:0.5rem;">
+        <div class="ch-head">
+          <span class="ch-name">📸 ${esc(acc.name || "Instagram")}</span>
+          <span class="tag-connected">Connected</span>
+          <button class="btn btn-small btn-danger sm-disconnect" data-platform="instagram" data-account-id="${acc.id}">Disconnect</button>
+        </div>
+        <p class="muted small">${esc(acc.username || acc.id)}</p>
+      </div>
+    `).join("");
+  } else {
+    igEmpty.classList.remove("hidden");
+    igList.innerHTML = "";
+  }
+
+  // Facebook
+  const fbList = $("smFacebookList");
+  const fbEmpty = $("smFacebookEmpty");
+  const fbAccounts = sm.facebook || [];
+  if (fbAccounts.length > 0) {
+    fbEmpty.classList.add("hidden");
+    fbList.innerHTML = fbAccounts.map(acc => `
+      <div class="channel-card" style="margin-bottom:0.5rem;">
+        <div class="ch-head">
+          <span class="ch-name">👍 ${esc(acc.name || "Facebook Page")}</span>
+          <span class="tag-connected">Connected</span>
+          <button class="btn btn-small btn-danger sm-disconnect" data-platform="facebook" data-account-id="${acc.id}">Disconnect</button>
+        </div>
+        <p class="muted small">${esc(acc.page_id || acc.id)}</p>
+      </div>
+    `).join("");
+  } else {
+    fbEmpty.classList.remove("hidden");
+    fbList.innerHTML = "";
+  }
+
+  // Disconnect handlers
+  igList.querySelectorAll(".sm-disconnect").forEach(btn => {
+    btn.onclick = async () => {
+      const platform = btn.dataset.platform;
+      const accountId = btn.dataset.accountId;
+      if (!confirm(`Disconnect this ${platform} account?`)) return;
+      const res = await API.post("/api/social-media/disconnect", { platform, account_id: accountId });
+      if (res.ok) refreshAll();
+    };
+  });
+  fbList.querySelectorAll(".sm-disconnect").forEach(btn => {
+    btn.onclick = async () => {
+      const platform = btn.dataset.platform;
+      const accountId = btn.dataset.accountId;
+      if (!confirm(`Disconnect this ${platform} account?`)) return;
+      const res = await API.post("/api/social-media/disconnect", { platform, account_id: accountId });
+      if (res.ok) refreshAll();
+    };
+  });
+
+  // Linking section
+  renderSocialMediaLinking(s);
+}
+
+// Render linking section
+function renderSocialMediaLinking(s) {
+  const linkingList = $("smLinkingList");
+  const linkingEmpty = $("smLinkingEmpty");
+  const channels = s?.channels || [];
+  const sm = s?.social_media || {};
+  const igAccounts = sm.instagram || [];
+  const fbAccounts = sm.facebook || [];
+
+  const ytChannels = channels.filter(ch => ch.enabled && (ch.youtube_channel_id || ch.youtube_token));
+  if (ytChannels.length === 0) {
+    linkingEmpty.classList.remove("hidden");
+    linkingList.innerHTML = "";
+    return;
+  }
+  linkingEmpty.classList.add("hidden");
+
+  linkingList.innerHTML = ytChannels.map(ch => {
+    const linked = ch.social_media_links || {};
+    const igLinked = linked.instagram || [];
+    const fbLinked = linked.facebook || [];
+    
+    let igHtml = igAccounts.length > 0 ? `
+      <div class="field" style="margin-top:0.3rem;">
+        <label>Instagram:</label>
+        ${igAccounts.map(acc => `
+          <label class="check">
+            <input type="checkbox" class="sm-link-check" data-channel-id="${ch.id}" data-platform="instagram" data-account-id="${acc.id}" ${igLinked.includes(acc.id) ? "checked" : ""}>
+            ${esc(acc.name || acc.username)}
+          </label>
+        `).join("")}
+      </div>
+    ` : '<p class="muted small">No Instagram accounts connected</p>';
+
+    let fbHtml = fbAccounts.length > 0 ? `
+      <div class="field" style="margin-top:0.3rem;">
+        <label>Facebook:</label>
+        ${fbAccounts.map(acc => `
+          <label class="check">
+            <input type="checkbox" class="sm-link-check" data-channel-id="${ch.id}" data-platform="facebook" data-account-id="${acc.id}" ${fbLinked.includes(acc.id) ? "checked" : ""}>
+            ${esc(acc.name || acc.page_id)}
+          </label>
+        `).join("")}
+      </div>
+    ` : '<p class="muted small">No Facebook Pages connected</p>';
+
+    return `
+      <div class="channel-card" style="margin-bottom:0.5rem;">
+        <div class="ch-head">
+          <span class="ch-name">${ch.type === "long_video" ? "🎬" : "📱"} ${esc(ch.name)}</span>
+          <span class="muted small">${esc(ch.youtube_channel_name || ch.id)}</span>
+        </div>
+        ${igHtml}
+        ${fbHtml}
+        <button class="btn btn-small sm-save-links" data-channel-id="${ch.id}">Save links</button>
+        <p class="hint small" style="margin-top:0.3rem;"></p>
+      </div>
+    `;
+  }).join("");
+
+  // Save link handlers
+  linkingList.querySelectorAll(".sm-save-links").forEach(btn => {
+    btn.onclick = async () => {
+      const channelId = btn.dataset.channelId;
+      const checks = btn.parentElement.querySelectorAll(".sm-link-check");
+      const links = { instagram: [], facebook: [] };
+      checks.forEach(c => {
+        if (c.checked) {
+          links[c.dataset.platform].push(c.dataset.accountId);
+        }
+      });
+      const msgEl = btn.parentElement.querySelector("p.hint");
+      const res = await API.post("/api/social-media/link", { channel_id: channelId, links });
+      flash(msgEl, res.ok ? "✓ Links saved" : `✗ ${res.error || "Failed"}`);
+      if (res.ok) refreshAll();
+    };
+  });
+}
+
 /* ============ PAGE NAVIGATION ============ */
 function switchPage(pageName) {
   // Hide all pages
@@ -1850,6 +2076,8 @@ if (savedPage) switchPage(savedPage);
 async function refreshAll() {
   await refreshStatus();
   await Promise.all([refreshUsage(), refreshVideos(), refreshLogs()]);
+  renderSocialMediaAccounts(status);
+  loadSocialMediaSettings(status);
 }
 async function loop() {
   await refreshAll();
