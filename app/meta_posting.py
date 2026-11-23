@@ -10,13 +10,13 @@ BASE = "https://graph.facebook.com/v18.0"
 TOKEN_EXTEND = "https://graph.facebook.com/v18.0/oauth/access_token"
 
 # Meta OAuth scopes for Instagram + Facebook posting
+# Note: publish_to_groups was deprecated by Meta in April 2024 and removed from all API versions
 SCOPES = [
     "instagram_basic",
     "instagram_content_publish",
     "pages_show_list",
     "pages_read_engagement",
     "pages_manage_posts",
-    "publish_to_groups",
 ]
 
 
