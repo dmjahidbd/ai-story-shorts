@@ -592,8 +592,8 @@ function renderChannels(s) {
           <button class="social-icon-btn ch-social-ig ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'connected' : ''}" title="Connect Instagram">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
           </button>
-          <button class="social-icon-btn ch-social-tt" disabled title="TikTok coming soon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
+          <button class="social-icon-btn ch-social-tt ${ch.tiktok && ch.tiktok.connected ? 'connected' : ''}" title="Connect TikTok">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.tiktok && ch.tiktok.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
           </button>
         </div>
       </details>
@@ -649,6 +649,32 @@ function renderChannels(s) {
             if (attempts >= 120) { clearInterval(poll); flash(msg, "Timeout"); }
           }, 1000);
         } catch(e) { flash(msg, "Error: " + e.message); }
+      };
+    }
+    // TikTok connect button
+    const ttBtn = q(".ch-social-tt");
+    if (ttBtn) {
+      ttBtn.onclick = async () => {
+        const r = await API.post("/api/social-media/connect", { platform: "tiktok" });
+        if (!r.ok) { flash(msg, r.error || "TikTok not configured"); return; }
+        const pop = window.open(r.url, 'tiktok-signin-' + Date.now(), 'width=520,height=680,menubar=no,toolbar=no,location=no');
+        if (!pop || pop.closed) { flash(msg, "Popup blocked"); return; }
+        let attempts = 0;
+        const poll = setInterval(async () => {
+          attempts++;
+          try {
+            const st = await API.get("/api/status");
+            const tkAccounts = (st.social_media || {}).tiktok || [];
+            if (tkAccounts.length > (s?.social_media?.tiktok?.length || 0)) {
+              clearInterval(poll);
+              ttBtn.classList.add('connected');
+              ttBtn.querySelector('svg').setAttribute('fill', 'currentColor');
+              refresh();
+            }
+          } catch(e) {}
+          if (pop && pop.closed) { clearInterval(poll); }
+          if (attempts >= 120) { clearInterval(poll); flash(msg, "Timeout"); }
+        }, 1000);
       };
     }
     q(".ch-niche").onchange = () => {
@@ -965,8 +991,8 @@ function renderLongVideoChannels(s) {
           <button class="social-icon-btn ch-social-ig ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'connected' : ''}" title="Connect Instagram">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
           </button>
-          <button class="social-icon-btn ch-social-tt" disabled title="TikTok coming soon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
+          <button class="social-icon-btn ch-social-tt ${ch.tiktok && ch.tiktok.connected ? 'connected' : ''}" title="Connect TikTok">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.tiktok && ch.tiktok.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
           </button>
         </div>
       </details>
@@ -1022,6 +1048,32 @@ function renderLongVideoChannels(s) {
             if (attempts >= 120) { clearInterval(poll); flash(msg, "Timeout"); }
           }, 1000);
         } catch(e) { flash(msg, "Error: " + e.message); }
+      };
+    }
+    // TikTok connect button
+    const ttBtn = q(".ch-social-tt");
+    if (ttBtn) {
+      ttBtn.onclick = async () => {
+        const r = await API.post("/api/social-media/connect", { platform: "tiktok" });
+        if (!r.ok) { flash(msg, r.error || "TikTok not configured"); return; }
+        const pop = window.open(r.url, 'tiktok-signin-' + Date.now(), 'width=520,height=680,menubar=no,toolbar=no,location=no');
+        if (!pop || pop.closed) { flash(msg, "Popup blocked"); return; }
+        let attempts = 0;
+        const poll = setInterval(async () => {
+          attempts++;
+          try {
+            const st = await API.get("/api/status");
+            const tkAccounts = (st.social_media || {}).tiktok || [];
+            if (tkAccounts.length > (s?.social_media?.tiktok?.length || 0)) {
+              clearInterval(poll);
+              ttBtn.classList.add('connected');
+              ttBtn.querySelector('svg').setAttribute('fill', 'currentColor');
+              refresh();
+            }
+          } catch(e) {}
+          if (pop && pop.closed) { clearInterval(poll); }
+          if (attempts >= 120) { clearInterval(poll); flash(msg, "Timeout"); }
+        }, 1000);
       };
     }
     q(".ch-niche").onchange = () => {
@@ -1832,7 +1884,56 @@ function loadSocialMediaSettings(s) {
     $("smMetaAppSecret").value = "";
     $("smMetaStatus").classList.add("hidden");
   }
+  if (s && s.tiktok_client_key_set) {
+    $("tiktokKey").value = "***configured***";
+    $("tiktokStatus").textContent = "✓ TikTok credentials configured";
+  }
 }
+
+// ---------------------------------------------------------------- TikTok settings
+$("saveTikTokSettings").onclick = async () => {
+  const msgEl = $("tiktokStatus");
+  const res = await API.post("/api/tiktok/settings", {
+    tiktok_client_key: $("tiktokKey").value.trim(),
+    tiktok_client_secret: $("tiktokSecret").value.trim(),
+  });
+  if (res.ok) {
+    msgEl.textContent = "✓ TikTok credentials configured";
+    $("tiktokKey").value = "***configured***";
+    $("tiktokSecret").value = "";
+  } else {
+    msgEl.textContent = `✗ ${res.error}`;
+  }
+};
+
+// Connect TikTok
+$("smConnectTikTok").onclick = async () => {
+  const res = await API.post("/api/social-media/connect", { platform: "tiktok" });
+  if (res.ok && res.url) {
+    const pop = window.open(res.url, 'tiktok-signin-' + Date.now(), 'width=520,height=680,menubar=no,toolbar=no,location=no');
+    if (!pop || pop.closed) {
+      flash($("smTikTokEmpty"), "Popup blocked");
+      return;
+    }
+    let attempts = 0;
+    const poll = setInterval(async () => {
+      attempts++;
+      try {
+        const st = await API.get("/api/status");
+        const tkAccounts = (st.social_media || {}).tiktok || [];
+        if (tkAccounts.length > (status?.social_media?.tiktok?.length || 0)) {
+          clearInterval(poll);
+          pop.close();
+          refreshAll();
+        }
+      } catch(e) {}
+      if (pop && pop.closed) { clearInterval(poll); refreshAll(); }
+      if (attempts >= 120) { clearInterval(poll); flash($("smTikTokEmpty"), "Timeout"); }
+    }, 1000);
+  } else {
+    flash($("smTikTokEmpty"), res.error || "Failed to start connection");
+  }
+};
 
 // Connect Instagram (disabled — Instagram product not available in this Meta app)
 $("smConnectInstagram").onclick = async () => {
@@ -1946,24 +2047,42 @@ function renderSocialMediaAccounts(s) {
     fbList.innerHTML = "";
   }
 
+  // TikTok
+  const tkList = $("smTikTokList");
+  const tkEmpty = $("smTikTokEmpty");
+  const tkCount = $("smTikTokCount");
+  const tkAccounts = sm.tiktok || [];
+  if (tkAccounts.length > 0) {
+    tkEmpty.classList.add("hidden");
+    tkCount.textContent = `(${tkAccounts.length})`;
+    tkCount.classList.remove("hidden");
+    tkList.innerHTML = tkAccounts.map((acc, i) => `
+      <div class="channel-card" style="margin-bottom:0.5rem;">
+        <div class="ch-head">
+          <span class="ch-name">🎵 ${esc(acc.name || "TikTok")} #${i+1}</span>
+          <span class="tag-connected">Connected</span>
+          <button class="btn btn-small btn-danger sm-disconnect" data-platform="tiktok" data-account-id="${acc.id}">Disconnect</button>
+        </div>
+        <p class="muted small">${esc(acc.open_id || acc.id)}</p>
+      </div>
+    `).join("");
+  } else {
+    tkEmpty.classList.remove("hidden");
+    tkCount.classList.add("hidden");
+    tkList.innerHTML = "";
+  }
+
   // Disconnect handlers
-  igList.querySelectorAll(".sm-disconnect").forEach(btn => {
-    btn.onclick = async () => {
-      const platform = btn.dataset.platform;
-      const accountId = btn.dataset.accountId;
-      if (!confirm(`Disconnect this ${platform} account?`)) return;
-      const res = await API.post("/api/social-media/disconnect", { platform, account_id: accountId });
-      if (res.ok) refreshAll();
-    };
-  });
-  fbList.querySelectorAll(".sm-disconnect").forEach(btn => {
-    btn.onclick = async () => {
-      const platform = btn.dataset.platform;
-      const accountId = btn.dataset.accountId;
-      if (!confirm(`Disconnect this ${platform} account?`)) return;
-      const res = await API.post("/api/social-media/disconnect", { platform, account_id: accountId });
-      if (res.ok) refreshAll();
-    };
+  [igList, fbList, tkList].forEach(list => {
+    list.querySelectorAll(".sm-disconnect").forEach(btn => {
+      btn.onclick = async () => {
+        const platform = btn.dataset.platform;
+        const accountId = btn.dataset.accountId;
+        if (!confirm(`Disconnect this ${platform} account?`)) return;
+        const res = await API.post("/api/social-media/disconnect", { platform, account_id: accountId });
+        if (res.ok) refreshAll();
+      };
+    });
   });
 
   // Linking section

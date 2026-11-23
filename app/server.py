@@ -646,7 +646,7 @@ def upload_one(date_dir: Path, force_channel=None):
 
 
 def _post_to_social_media(date_dir: Path, ch, meta):
-    """Post a video to Instagram and Facebook if connected."""
+    """Post a video to Instagram, Facebook, and TikTok if connected."""
     video_path = date_dir / "final.mp4"
     if not video_path.exists():
         return
@@ -706,6 +706,38 @@ def _post_to_social_media(date_dir: Path, ch, meta):
         except Exception as e:
             S.log(f"Facebook post failed: {e}")
 
+    # TikTok
+    tk = ch.get("tiktok")
+    if tk and tk.get("connected") and tk.get("access_token"):
+        try:
+            import tiktok_posting
+            # Refresh token if expired
+            if tk.get("expires_at", 0) < time.time():
+                tk_key = cfg().get("tiktok_client_key", "")
+                tk_secret = cfg().get("tiktok_client_secret", "")
+                if tk_key and tk_secret and tk.get("refresh_token"):
+                    refreshed = tiktok_posting.refresh_token(tk_key, tk_secret, tk["refresh_token"])
+                    if refreshed:
+                        tk.update(refreshed)
+                        chs = load_channels()
+                        for c in chs:
+                            if c["id"] == ch["id"]:
+                                c["tiktok"] = tk
+                                break
+                        save_channels(chs)
+            result = tiktok_posting.post_to_tiktok(
+                str(video_path), caption,
+                tk["access_token"], cfg().get("tiktok_client_key", ""))
+            if result:
+                S.log(f"posted to TikTok: {result.get('publish_id')}")
+                uploads = load_json(UPLOADS_FILE, {})
+                day = date_dir.name
+                if day in uploads:
+                    uploads[day]["tiktok_id"] = result.get("publish_id")
+                    save_json(UPLOADS_FILE, uploads)
+        except Exception as e:
+            S.log(f"TikTok post failed: {e}")
+
 
 def upload_pending():
     n = 0
@@ -734,6 +766,10 @@ _DRIVE_OAUTH = {}   # state -> (flow, started)
 # Meta OAuth (Instagram + Facebook)
 import meta_posting
 _META_OAUTH = {}   # state -> (channel_id, started)
+
+# TikTok OAuth
+import tiktok_posting
+_TIKTOK_OAUTH = {}   # state -> (channel_id, started)
 
 
 def start_oauth(cid, request, secret_file=None):
@@ -970,7 +1006,7 @@ async def no_stale_ui(request: Request, call_next):
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     # Allow static assets, login page, and public endpoints without auth
-    if not AUTH_HASH or request.url.path in ("/login", "/favicon.ico", "/api/reset-credentials", "/oauth2callback", "/drive/oauth2callback", "/meta/oauth2callback"):
+    if not AUTH_HASH or request.url.path in ("/login", "/favicon.ico", "/api/reset-credentials", "/oauth2callback", "/drive/oauth2callback", "/meta/oauth2callback", "/tiktok/oauth2callback"):
         return await call_next(request)
     # Allow static files (JS, CSS, images, fonts, etc.) so the dashboard can load
     if any(request.url.path.endswith(ext) for ext in (".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot")):
@@ -1236,6 +1272,7 @@ def status():
         "youtube_secret": CLIENT_SECRET.exists(),
         "drive_connected": drive_backup.is_connected(),
         "meta_app_id_set": bool(os.environ.get("META_APP_ID") or cfg().get("meta_app_id")),
+        "tiktok_client_key_set": bool(cfg().get("tiktok_client_key")),
         "batch_jobs": load_batch_jobs(),
         "social_media": get_social_media_accounts(),
     }
@@ -1906,7 +1943,15 @@ def social_media_connect(req: SocialMediaConnectIn):
         S._meta_platform = platform
         return {"ok": True, "url": url}
     elif platform == "tiktok":
-        return {"ok": False, "error": "TikTok integration coming soon"}
+        c = cfg()
+        tk_key = c.get("tiktok_client_key", "")
+        if not tk_key:
+            return {"ok": False, "error": "TikTok Client Key not configured. Please save it first."}
+        redirect_uri = f"{os.environ.get('APP_BASE_URL', 'https://studio.dhakaexpressbd.net')}/tiktok/oauth2callback"
+        state = uuid.uuid4().hex
+        _TIKTOK_OAUTH[state] = (time.time())
+        url = tiktok_posting.get_oauth_url(tk_key, redirect_uri, state)
+        return {"ok": True, "url": url}
     return {"ok": False, "error": f"Unknown platform: {platform}"}
 
 
@@ -1951,6 +1996,99 @@ def social_media_link(req: SocialMediaLinkIn):
             S.log(f"Social media links updated for channel {req.channel_id}")
             return {"ok": True}
     return {"ok": False, "error": "Channel not found"}
+
+
+# ---------------------------------------------------------------- TikTok OAuth
+
+class TikTokSettingsIn(BaseModel):
+    tiktok_client_key: str = ""
+    tiktok_client_secret: str = ""
+
+
+@app.post("/api/tiktok/settings")
+def set_tiktok_settings(s: TikTokSettingsIn):
+    """Save TikTok Client Key and Secret in config."""
+    c = load_json(CONFIG_FILE, {})
+    c["tiktok_client_key"] = s.tiktok_client_key.strip()
+    c["tiktok_client_secret"] = s.tiktok_client_secret.strip()
+    save_json(CONFIG_FILE, c)
+    S.log("TikTok Client Key/Secret saved")
+    return {"ok": True}
+
+
+@app.get("/tiktok/oauth2callback")
+def tiktok_oauth_callback(request: Request):
+    """Handle TikTok OAuth callback."""
+    code = request.query_params.get("code", "")
+    state = request.query_params.get("state", "")
+    error = request.query_params.get("error", "")
+    c = cfg()
+    tk_key = c.get("tiktok_client_key", "")
+    tk_secret = c.get("tiktok_client_secret", "")
+    redirect_uri = f"{os.environ.get('APP_BASE_URL', 'https://studio.dhakaexpressbd.net')}/tiktok/oauth2callback"
+
+    if error or not code:
+        return HTMLResponse(f"""
+        <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+        <h2>TikTok sign-in failed</h2>
+        <p>{error or 'No authorization code received.'}</p>
+        <p>You can close this window.</p>
+        </body></html>""")
+
+    if not tk_key or not tk_secret:
+        return HTMLResponse("""
+        <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+        <h2>TikTok credentials not configured</h2>
+        <p>Please save your TikTok Client Key and Secret in the Social Media page first.</p>
+        </body></html>""")
+
+    try:
+        token_data = tiktok_posting.exchange_code(tk_key, tk_secret, code, redirect_uri)
+        if not token_data:
+            return HTMLResponse("""
+            <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+            <h2>TikTok token exchange failed</h2>
+            <p>Could not get access token from TikTok.</p>
+            </body></html>""")
+
+        # Get user info
+        user_info = tiktok_posting.get_user_info(token_data["access_token"])
+        display_name = user_info.get("display_name", "TikTok Account") if user_info else "TikTok Account"
+
+        # Save to social_media.json
+        sm = get_social_media_accounts()
+        sm["tiktok"].append({
+            "id": token_data.get("open_id", uuid.uuid4().hex[:8]),
+            "name": display_name,
+            "access_token": token_data["access_token"],
+            "refresh_token": token_data.get("refresh_token", ""),
+            "expires_at": token_data.get("expires_at", 0),
+            "connected": True,
+        })
+        save_social_media_accounts(sm)
+        S.log(f"TikTok connected: {display_name}")
+
+        return HTMLResponse(f"""
+        <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+        <h2 style="color:#10b981">✓ Connected!</h2>
+        <p>TikTok account <strong>{display_name}</strong> connected successfully.</p>
+        <p>You can close this window now.</p>
+        <script>
+        if(window.opener) {{
+            window.opener.postMessage('tiktok_connected','*');
+            window.close();
+        }} else {{
+            setTimeout(function() {{ window.close(); }}, 2000);
+        }}
+        </script>
+        </body></html>""")
+    except Exception as e:
+        S.log(f"TikTok callback error: {e}")
+        return HTMLResponse(f"""
+        <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+        <h2>Error</h2><p>{e}</p>
+        <p>You can close this window.</p>
+        </body></html>""")
 
 
 @app.get("/oauth2callback")

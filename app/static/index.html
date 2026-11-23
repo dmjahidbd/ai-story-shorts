@@ -332,15 +332,33 @@
     <p id="smFacebookEmpty" class="hint">No Facebook Pages connected yet. Click "+ Add Facebook" to add your first one.</p>
   </div>
 
+  <!-- TikTok Settings -->
+  <div class="card">
+    <h3>🎵 TikTok Posting</h3>
+    <p class="hint small">Save your TikTok Developer credentials to enable TikTok posting.</p>
+    <div class="field">
+      <label>TikTok Client Key</label>
+      <input type="text" id="tiktokKey" placeholder="aw78...">
+    </div>
+    <div class="field">
+      <label>TikTok Client Secret</label>
+      <input type="password" id="tiktokSecret" placeholder="Your secret">
+    </div>
+    <div class="row" style="gap:8px;align-items:center">
+      <button id="saveTikTokSettings" class="btn btn-primary">Save TikTok credentials</button>
+      <span id="tiktokStatus" class="hint small"></span>
+    </div>
+  </div>
+
   <!-- TikTok Accounts -->
   <div class="card">
     <div class="card-header-row">
-      <h3>🎵 TikTok Accounts</h3>
-      <button id="smConnectTikTok" class="btn btn-primary" disabled>Connect TikTok</button>
+      <h3>🎵 TikTok Accounts <span id="smTikTokCount" class="badge" style="display:none"></span></h3>
+      <button id="smConnectTikTok" class="btn btn-primary">+ Add TikTok</button>
     </div>
-    <p class="hint">TikTok posting coming soon. Requires a TikTok Developer account and app approval.</p>
+    <p class="hint small">Connect your TikTok account for auto-posting after YouTube upload.</p>
     <div id="smTikTokList"></div>
-    <p id="smTikTokEmpty" class="hint">TikTok integration not yet available.</p>
+    <p id="smTikTokEmpty" class="hint">No TikTok accounts connected yet.</p>
   </div>
 
   <!-- Linking Section -->
@@ -478,6 +496,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=41"></script>
+<script src="/static/app.js?v=42"></script>
 </body>
 </html>
