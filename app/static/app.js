@@ -657,9 +657,6 @@ function renderChannels(s) {
     q(".ch-save").onclick = async () => {
       const niche = q(".ch-niche").value;
       const fbPageVal = q(".ch-fb-page") ? q(".ch-fb-page").value : "";
-      if (fbPageVal) {
-        try { await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageVal }); } catch(e) {}
-      }
       const res = await API.post(`/api/channels/${ch.id}`, {
         name: q(".ch-name").value, enabled: q(".ch-enabled").checked,
         niche: niche,
@@ -671,6 +668,7 @@ function renderChannels(s) {
         image_provider: q(".ch-image").value,
         length: q(".ch-length").value,
         daily_video_count: parseInt(q(".ch-daily").value, 10) || 1,
+        fb_page_id: fbPageVal,
       });
       flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
       channelSig = ""; refreshStatus();
@@ -1032,9 +1030,6 @@ function renderLongVideoChannels(s) {
     q(".ch-save").onclick = async () => {
       const niche = q(".ch-niche").value;
       const fbPageVal = q(".ch-fb-page") ? q(".ch-fb-page").value : "";
-      if (fbPageVal) {
-        try { await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageVal }); } catch(e) {}
-      }
       const res = await API.post(`/api/channels/${ch.id}`, {
         name: q(".ch-name").value, enabled: q(".ch-enabled").checked,
         niche: niche,
@@ -1049,6 +1044,7 @@ function renderLongVideoChannels(s) {
         scenes: parseInt(q(".ch-scenes").value, 10) || 12,
         voice: q(".ch-voice").value,
         custom_instruction: q(".ch-custom-instruction").value,
+        fb_page_id: fbPageVal,
       });
       flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
       longChannelSig = ""; refreshStatus();

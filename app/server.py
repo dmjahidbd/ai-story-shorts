@@ -1354,6 +1354,7 @@ class ChannelSettings(BaseModel):
     thumbnail_file: str = ""
     intro_file: str = ""
     outro_file: str = ""
+    fb_page_id: str = ""
 
 
 @app.get("/api/channels")
