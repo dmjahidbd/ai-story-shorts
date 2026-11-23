@@ -2384,8 +2384,8 @@ function renderClipChannels(s) {
       <div class="clip-links-container">
         <div class="clip-links-header">
           <span class="muted small">📥 Video Links</span>
-          <button class="btn btn-small clip-add-video-btn">+ Add Video</button>
         </div>
+        <button class="btn btn-small clip-add-video-btn">+ Add Video</button>
       </div>
       <p class="ch-msg hint"></p>`;
     const q = (sel) => card.querySelector(sel);
