@@ -9,14 +9,12 @@ from pathlib import Path
 BASE = "https://graph.facebook.com/v18.0"
 TOKEN_EXTEND = "https://graph.facebook.com/v18.0/oauth/access_token"
 
-# Meta OAuth scopes for Instagram + Facebook posting
-# Note: publish_to_groups was deprecated by Meta in April 2024 and removed from all API versions
+# Meta OAuth scopes for Instagram posting (Instagram Business Login flow)
+# Updated Jan 2025: old scopes (instagram_basic, instagram_content_publish, pages_*) were deprecated
+# Replaced with instagram_business_* prefixed scopes
 SCOPES = [
-    "instagram_basic",
-    "instagram_content_publish",
-    "pages_show_list",
-    "pages_read_engagement",
-    "pages_manage_posts",
+    "instagram_business_basic",
+    "instagram_business_content_publish",
 ]
 
 
@@ -110,7 +108,8 @@ def exchange_code_for_token(code: str, redirect_uri: str) -> dict | None:
     except Exception as e:
         print(f"       meta IG user lookup error: {e}")
 
-    # Step 4: Get Facebook pages
+    # Step 4: Get Facebook pages (optional — only if pages scopes are granted)
+    # Note: Instagram Business Login flow doesn't require Facebook Pages scopes
     fb_pages = []
     try:
         resp = requests.get(f"{BASE}/me/accounts", params={
@@ -123,9 +122,12 @@ def exchange_code_for_token(code: str, redirect_uri: str) -> dict | None:
     except Exception as e:
         print(f"       meta pages lookup error: {e}")
 
-    # Pick the first page as default
+    # Pick the first page as default (if available)
     fb_page_id = fb_pages[0]["id"] if fb_pages else None
     fb_page_token = fb_pages[0]["access_token"] if fb_pages else long_token
+
+    # Build account name from IG user ID
+    account_name = f"Instagram ({ig_user_id})" if ig_user_id else "Meta Account"
 
     return {
         "access_token": long_token,
@@ -133,6 +135,7 @@ def exchange_code_for_token(code: str, redirect_uri: str) -> dict | None:
         "fb_page_id": fb_page_id,
         "fb_page_token": fb_page_token,
         "fb_pages": fb_pages,
+        "account_name": account_name,
         "token_expires_at": int(time.time()) + (60 * 24 * 3600),  # 60 days
     }
 

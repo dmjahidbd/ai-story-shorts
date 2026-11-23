@@ -1825,9 +1825,10 @@ def get_meta_oauth_url(platform):
     if not app_id:
         return None
     redirect_uri = f"{os.environ.get('APP_BASE_URL', 'https://studio.dhakaexpressbd.net')}/meta/oauth2callback"
-    scope = "instagram_content_publish,instagram_basic,pages_read_engagement,pages_manage_posts,publish_to_groups"
+    # Updated Jan 2025: use instagram_business_* scopes (old scopes deprecated by Meta)
+    scope = "instagram_business_basic,instagram_business_content_publish"
     if platform == "facebook":
-        scope = "pages_read_engagement,pages_manage_posts,publish_to_groups,instagram_basic,instagram_content_publish"
+        scope = "instagram_business_basic,instagram_business_content_publish"
     state = uuid.uuid4().hex
     S._meta_state = state  # store for callback verification
     return (f"https://www.facebook.com/v18.0/dialog/oauth"
