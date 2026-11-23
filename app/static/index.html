@@ -379,7 +379,20 @@
 <section class="main-section">
   <div class="section-header">
     <h2>🎞 Clipping Story</h2>
-    <p class="hint">Add long video links, one per box. Each box clips independently and auto-uploads to your connected channels.</p>
+    <p class="hint">Each channel has its own niche, language, and schedule. Clips made for a channel are uploaded to that channel.</p>
+  </div>
+
+  <!-- Clipping Channels -->
+  <div class="card">
+    <div class="card-header-row">
+      <h3>📺 Clipping Channels</h3>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="newClipChannelName" type="text" placeholder="Channel name" style="width:180px">
+        <button id="addClipChannel" class="btn btn-primary">+ Add channel</button>
+      </div>
+    </div>
+    <p id="clipChannelMsg" class="hint"></p>
+    <div id="clipChannelCards"></div>
   </div>
 
   <!-- Video URL Boxes -->
@@ -543,6 +556,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=46"></script>
+<script src="/static/app.js?v=47"></script>
 </body>
 </html>

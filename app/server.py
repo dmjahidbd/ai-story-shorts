@@ -1372,6 +1372,7 @@ class ChannelIn(BaseModel):
     name: str
     youtube: bool = True
     is_long_video: bool = False
+    is_clipping: bool = False
 
 
 class ChannelSettings(BaseModel):
@@ -1406,7 +1407,12 @@ def add_channel(c: ChannelIn, request: Request):
         return {"ok": False, "error": "upload client_secret.json first (Setup → YouTube)"}
     chs = load_channels()
     cid = uuid.uuid4().hex[:6]
-    ch_type = "long_video" if c.is_long_video else "shorts"
+    if c.is_clipping:
+        ch_type = "clipping"
+    elif c.is_long_video:
+        ch_type = "long_video"
+    else:
+        ch_type = "shorts"
     base = dict(CHANNEL_DEFAULTS, **{k: v for k, v in (chs[0] if chs else {}).items()
                                      if k in ("language", "niche", "interval_minutes")})
     chs.append(dict(base, id=cid, name=c.name.strip() or f"Channel {len(chs) + 1}",
