@@ -2275,26 +2275,31 @@ function populateClipChannels() {
 const startClippingBtn = $("startClipping");
 if (startClippingBtn) {
   startClippingBtn.onclick = async () => {
-  const url = $("clipUrl").value.trim();
-  if (!url) { flash($("clipMsg"), "Enter a video URL"); return; }
+  const urlsText = $("clipUrls").value.trim();
+  if (!urlsText) { flash($("clipMsg"), "Enter at least one video URL"); return; }
+  const urls = urlsText.split("\n").map(u => u.trim()).filter(u => u.length > 0);
+  if (urls.length === 0) { flash($("clipMsg"), "Enter at least one video URL"); return; }
   const numClips = parseInt($("clipCount").value) || 5;
   const clipDuration = parseInt($("clipDuration").value) || 60;
   const language = $("clipLanguage").value;
   const channelId = $("clipChannel").value;
+  const autoUpload = $("clipAutoUpload").checked;
+  const schedule = $("clipSchedule").checked;
 
   $("startClipping").disabled = true;
   $("startClipping").textContent = "⏳ Starting...";
 
   try {
     const res = await API.post("/api/clipping/start", {
-      url, num_clips: numClips, clip_duration: clipDuration,
-      language, channel_id: channelId,
+      urls, num_clips: numClips, clip_duration: clipDuration,
+      language, channel_id: channelId, auto_upload: autoUpload, schedule,
     });
     if (res.ok) {
-      flash($("clipMsg"), `✓ Job started! Processing in background.`);
-      $("clipUrl").value = "";
+      const count = res.url_count || urls.length;
+      flash($("clipMsg"), `✓ Job started! Processing ${count} video(s) — ${count * numClips} clips expected.`);
+      $("clipUrls").value = "";
     } else {
-      flash($("clipMsg", `✗ ${res.error || "Failed"}`));
+      flash($("clipMsg"), `✗ ${res.error || "Failed"}`);
     }
   } catch (e) {
     flash($("clipMsg"), `✗ ${e.message}`);
@@ -2326,15 +2331,17 @@ function renderClipJobs() {
 
     list.innerHTML = show.map(j => {
       const statusIcon = j.status === "done" ? "✅" : j.status === "error" ? "❌" : "⏳";
-      const urlShort = (j.url || "").replace(/https?:\/\//, "").substring(0, 60);
+      const urlCount = (j.urls || []).length || (j.url ? 1 : 0);
+      const urlShort = (j.url || (j.urls && j.urls[0]) || "").replace(/https?:\/\//, "").substring(0, 60);
+      const clips = j.clips ? j.clips.length : 0;
       return `
         <div class="card" style="padding:0.75rem;margin-bottom:0.5rem;">
           <div style="display:flex;justify-content:space-between;align-items:center">
             <div>
               <strong>${statusIcon} ${esc(j.message || j.status)}</strong>
-              <p class="muted small">${esc(urlShort)}</p>
+              <p class="muted small">${urlCount} video(s) · ${clips} clips · ${esc(urlShort)}</p>
             </div>
-            <span class="muted small">${j.num_clips} clips · ${j.clip_duration}s each</span>
+            <span class="muted small">${j.num_clips} clips/video · ${j.clip_duration}s</span>
           </div>
         </div>
       `;
@@ -2364,18 +2371,37 @@ function renderClipVideos() {
       const date = new Date(c.created_at * 1000).toLocaleDateString();
       const duration = Math.round(c.end - c.start);
       const source = (c.source_url || "").replace(/https?:\/\//, "").substring(0, 40);
+      const uploaded = c.uploaded ? "✅ Uploaded" : (c.scheduled_time ? "⏱ Scheduled" : "📦 Pending");
+      const scheduleTime = c.scheduled_time
+        ? new Date(c.scheduled_time * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
+        : "—";
+      const actionBtn = c.uploaded
+        ? (c.youtube_url ? `<a href="${esc(c.youtube_url)}" target="_blank" class="btn btn-small">▶</a>` : "✅")
+        : `<button class="btn btn-small" onclick="uploadClipNow('${c.path}')">⬆ Upload</button>`;
       return `
         <tr>
           <td>${date}</td>
           <td>${esc(c.title || "Clip")}</td>
           <td>${duration}s</td>
           <td class="muted small">${esc(source)}</td>
-          <td>✅ Ready</td>
-          <td><button class="btn btn-small" onclick="alert('Download from server: ${esc(c.path)}')">📥</button></td>
+          <td>${uploaded} ${c.scheduled_time ? '(' + scheduleTime + ')' : ''}</td>
+          <td>${actionBtn}</td>
         </tr>
       `;
     }).join("");
   });
+}
+
+// Upload a clip now
+async function uploadClipNow(clipPath) {
+  if (!clipPath) return;
+  const res = await API.post("/api/clipping/upload", { clip_path: clipPath });
+  if (res.ok) {
+    flash($("clipMsg"), "✓ Clip uploaded!");
+    refreshStatus();
+  } else {
+    flash($("clipMsg"), `✗ ${res.error || "Upload failed"}`);
+  }
 }
 
 // Add to polling loop

@@ -2792,15 +2792,18 @@ def save_clip_jobs(jobs):
 
 
 class ClipJobIn(BaseModel):
-    url: str
+    urls: list[str] = []       # multiple video URLs
+    url: str = ""              # single URL (legacy)
     num_clips: int = 5
     clip_duration: int = 60
     language: str = ""
-    channel_id: str = ""
+    channel_id: str = ""       # target channel for upload
+    auto_upload: bool = True   # auto-upload clips to channel
+    schedule: bool = True      # spread uploads across daily quota
 
 
-def _clip_worker(job_id, url, num_clips, clip_duration, language, channel_id, job_data):
-    """Background worker for clipping jobs."""
+def _clip_worker(job_id, urls, num_clips, clip_duration, language, channel_id, job_data, auto_upload=True, schedule_uploads=True):
+    """Background worker for clipping jobs — processes multiple URLs."""
     try:
         def progress(status, msg):
             with S.lock:
@@ -2816,42 +2819,69 @@ def _clip_worker(job_id, url, num_clips, clip_duration, language, channel_id, jo
 
         cfg = load_config()
         output_dir = str(ROOT / "output")
+        all_clips = []
 
-        clips = process_video(
-            url, output_dir, num_clips, clip_duration,
-            language or None,
-            llm_json=lambda prompt, check=None: pipeline_llm_json(cfg, prompt, check=check),
-            progress_cb=progress,
-        )
+        # Process each URL separately
+        for idx, url in enumerate(urls):
+            progress("downloading", f"[{idx+1}/{len(urls)}] Downloading video...")
+            try:
+                clips = process_video(
+                    url, output_dir, num_clips, clip_duration,
+                    language or None,
+                    llm_json=lambda prompt, check=None: pipeline_llm_json(cfg, prompt, check=check),
+                    progress_cb=progress,
+                )
+                for c in clips:
+                    c["source_url"] = url
+                    c["video_index"] = idx
+                all_clips.extend(clips)
+            except Exception as e:
+                S.log(f"[clipping {job_id}] Video {idx+1} failed: {e}")
+                progress("error", f"Video {idx+1} failed: {e}")
 
-        # Save clips info
+        # Save all clips info
         clip_info = []
-        for c in clips:
+        for c in all_clips:
             clip_info.append({
                 "path": c["path"],
                 "title": c["title"],
                 "start": c["start"],
                 "end": c["end"],
                 "score": c.get("score", 0),
+                "source_url": c.get("source_url", ""),
+                "video_index": c.get("video_index", 0),
                 "created_at": time.time(),
+                "uploaded": False,
+                "upload_time": None,
+                "scheduled_time": None,
             })
 
         with S.lock:
-            job_data["status"] = "done"
-            job_data["message"] = f"Created {len(clips)} clips"
+            job_data["status"] = "done" if clip_info else "error"
+            job_data["message"] = f"Created {len(clip_info)} clips from {len(urls)} videos"
             job_data["clips"] = clip_info
             job_data["completed_at"] = time.time()
 
         save_clip_jobs(load_clip_jobs())
-        S.log(f"[clipping {job_id}] Done: {len(clips)} clips")
+        S.log(f"[clipping {job_id}] Done: {len(clip_info)} clips from {len(urls)} videos")
 
-        # Upload to channel if specified
-        if channel_id and clip_info:
-            for ci in clip_info:
-                try:
-                    upload_clip_to_channel(channel_id, ci)
-                except Exception as e:
-                    S.log(f"[clipping {job_id}] Upload failed: {e}")
+        # Schedule or upload clips
+        if channel_id and clip_info and auto_upload:
+            ch = get_channel(channel_id)
+            if ch and is_connected(ch):
+                daily_count = ch.get("daily_video_count", 5)
+                today_done = _get_today_count(channel_id)
+                remaining = max(0, daily_count - today_done)
+
+                if schedule_uploads and remaining > 0:
+                    # Spread clips evenly across remaining daily slots
+                    _schedule_clip_uploads(channel_id, clip_info, remaining)
+                elif remaining <= 0:
+                    S.log(f"[clipping {job_id}] Daily quota reached ({today_done}/{daily_count}), scheduling for tomorrow")
+                    _schedule_clip_uploads(channel_id, clip_info, len(clip_info), start_tomorrow=True)
+                else:
+                    # Upload immediately
+                    _upload_clips_now(channel_id, clip_info)
 
     except Exception as e:
         with S.lock:
@@ -2861,36 +2891,176 @@ def _clip_worker(job_id, url, num_clips, clip_duration, language, channel_id, jo
         S.log(f"[clipping {job_id}] Error: {e}")
 
 
-def upload_clip_to_channel(channel_id, clip_info):
-    """Upload a clipped video to a YouTube channel."""
+def _schedule_clip_uploads(channel_id, clip_info, count, start_tomorrow=False):
+    """Schedule clip uploads spread evenly across the day."""
+    ch = get_channel(channel_id)
+    if not ch:
+        return
+
+    now = time.time()
+    today_start = datetime.now().replace(hour=6, minute=0, second=0, microsecond=0)
+    if start_tomorrow:
+        tomorrow = today_start + __import__("datetime").timedelta(days=1)
+        today_start = tomorrow
+
+    today_end = today_start.replace(hour=23, minute=0)
+    total_seconds = (today_end - today_start).total_seconds()
+
+    # Calculate interval between uploads
+    interval = total_seconds / max(count, 1)
+
+    pending = load_pending_uploads()
+    for i, ci in enumerate(clip_info[:count]):
+        upload_at = today_start.timestamp() + (i * interval)
+        # Create a unique folder name for this clip
+        clip_folder = f"clip_{channel_id}_{int(ci['created_at'])}_{i}"
+        pending[clip_folder] = {
+            "channel_id": channel_id,
+            "upload_at": upload_at,
+            "created_at": ci["created_at"],
+            "clip_path": ci["path"],
+            "clip_title": ci["title"],
+            "source_url": ci.get("source_url", ""),
+            "is_clip": True,
+        }
+        ci["scheduled_time"] = upload_at
+
+    save_pending_uploads(pending)
+    S.log(f"[clipping] Scheduled {min(count, len(clip_info))} clips for upload")
+
+
+def _upload_clips_now(channel_id, clip_info):
+    """Upload clips immediately to the channel."""
+    ch = get_channel(channel_id)
+    if not ch or not is_connected(ch):
+        return
+
+    for ci in clip_info:
+        try:
+            _upload_single_clip(channel_id, ci)
+        except Exception as e:
+            S.log(f"[clipping] Upload failed: {e}")
+
+
+def _upload_single_clip(channel_id, ci):
+    """Upload a single clip to YouTube and social media."""
     ch = get_channel(channel_id)
     if not ch or not is_connected(ch):
         return
     yt = get_youtube(ch)
     if not yt:
         return
-    title = clip_info["title"][:100]
-    yt.upload(clip_info["path"], title, title, "shorts", ch.get("privacy", "public"), ch.get("made_for_kids", False))
+
+    title = ci["title"][:100]
+    video_path = ci["path"]
+
+    # Upload to YouTube
+    vid = yt.upload(video_path, title, title, "shorts", ch.get("privacy", "public"), ch.get("made_for_kids", False))
+    if vid:
+        ci["uploaded"] = True
+        ci["upload_time"] = time.time()
+        ci["youtube_url"] = f"https://youtu.be/{vid}"
+        S.log(f"[clipping] Uploaded clip: {title} → https://youtu.be/{vid}")
+
+        # Post to social media (Facebook, TikTok)
+        _post_clip_to_social(video_path, ch, ci)
+
+        # Update clip jobs
+        jobs = load_clip_jobs()
+        for j in jobs.values():
+            for c in j.get("clips", []):
+                if c.get("path") == ci.get("path"):
+                    c["uploaded"] = True
+                    c["upload_time"] = ci.get("upload_time")
+                    c["youtube_url"] = ci.get("youtube_url")
+        save_clip_jobs(jobs)
+
+
+def _post_clip_to_social(video_path, ch, ci):
+    """Post a clip to connected social media platforms."""
+    caption = ci.get("title", "")
+
+    # Facebook — use channel's selected page
+    fb_page_id = ch.get("fb_page_id")
+    fb_page_token = ""
+    if not fb_page_id:
+        fb = ch.get("meta", {}).get("facebook")
+        if fb and fb.get("connected") and fb.get("fb_page_id"):
+            fb_page_id = fb["fb_page_id"]
+            fb_page_token = fb.get("fb_page_token", "")
+    if ch.get("post_to_facebook") and fb_page_id:
+        if not fb_page_token:
+            sm = get_social_media_accounts()
+            for acc in sm.get("facebook", []):
+                if acc.get("id") == fb_page_id:
+                    fb_page_token = acc.get("access_token", "")
+                    break
+            if not fb_page_token:
+                ig = ch.get("meta", {}).get("instagram")
+                fb_page_token = ig.get("access_token", "") if ig else ""
+        try:
+            import meta_posting
+            result = meta_posting.post_to_facebook(video_path, caption, fb_page_id, fb_page_token)
+            if result:
+                S.log(f"[clipping] Posted to Facebook: {result.get('video_id')}")
+        except Exception as e:
+            S.log(f"[clipping] Facebook post failed: {e}")
+
+    # TikTok
+    tk = ch.get("tiktok")
+    if tk and tk.get("connected") and tk.get("access_token"):
+        try:
+            import tiktok_posting
+            if tk.get("expires_at", 0) < time.time():
+                tk_key = cfg().get("tiktok_client_key", "")
+                tk_secret = cfg().get("tiktok_client_secret", "")
+                if tk_key and tk_secret and tk.get("refresh_token"):
+                    refreshed = tiktok_posting.refresh_token(tk_key, tk_secret, tk["refresh_token"])
+                    if refreshed:
+                        tk.update(refreshed)
+                        chs = load_channels()
+                        for c in chs:
+                            if c["id"] == ch["id"]:
+                                c["tiktok"] = tk
+                                break
+                        save_channels(chs)
+            result = tiktok_posting.post_to_tiktok(video_path, caption, tk["access_token"], cfg().get("tiktok_client_key", ""))
+            if result:
+                S.log(f"[clipping] Posted to TikTok: {result.get('publish_id')}")
+        except Exception as e:
+            S.log(f"[clipping] TikTok post failed: {e}")
+
+
+def upload_clip_to_channel(channel_id, clip_info):
+    """Upload a clipped video to a YouTube channel (legacy)."""
+    _upload_single_clip(channel_id, clip_info)
 
 
 @app.post("/api/clipping/start")
 def start_clipping(job: ClipJobIn):
-    """Start a new clipping job."""
-    if not job.url.strip():
-        return {"ok": False, "error": "video URL required"}
+    """Start a new clipping job — supports multiple URLs."""
+    # Combine urls list and legacy url field
+    urls = [u.strip() for u in job.urls if u.strip()]
+    if job.url.strip():
+        urls.append(job.url.strip())
+    if not urls:
+        return {"ok": False, "error": "at least one video URL required"}
 
     import uuid
     job_id = str(uuid.uuid4())[:8]
     jobs = load_clip_jobs()
     jobs[job_id] = {
         "id": job_id,
-        "url": job.url,
+        "urls": urls,
+        "url": urls[0] if len(urls) == 1 else "",  # legacy compat
         "num_clips": job.num_clips,
         "clip_duration": job.clip_duration,
         "language": job.language,
         "channel_id": job.channel_id,
+        "auto_upload": job.auto_upload,
+        "schedule": job.schedule,
         "status": "starting",
-        "message": "Starting...",
+        "message": f"Processing {len(urls)} video(s)...",
         "clips": [],
         "created_at": time.time(),
         "updated_at": time.time(),
@@ -2899,12 +3069,13 @@ def start_clipping(job: ClipJobIn):
 
     t = threading.Thread(
         target=_clip_worker,
-        args=(job_id, job.url, job.num_clips, job.clip_duration, job.language, job.channel_id, jobs[job_id]),
+        args=(job_id, urls, job.num_clips, job.clip_duration, job.language, job.channel_id, jobs[job_id],
+              job.auto_upload, job.schedule),
         daemon=True,
     )
     t.start()
 
-    return {"ok": True, "job_id": job_id}
+    return {"ok": True, "job_id": job_id, "url_count": len(urls)}
 
 
 @app.get("/api/clipping/jobs")
@@ -2931,10 +3102,50 @@ def get_clipping_clips():
     for j in jobs.values():
         for c in j.get("clips", []):
             c["job_id"] = j["id"]
-            c["source_url"] = j.get("url", "")
+            if not c.get("source_url"):
+                c["source_url"] = j.get("url", "")
             clips.append(c)
     clips.sort(key=lambda c: c.get("created_at", 0), reverse=True)
     return {"clips": clips}
+
+
+@app.post("/api/clipping/upload")
+def upload_clip_now(body: dict):
+    """Upload a clip immediately to the selected channel."""
+    clip_path = body.get("clip_path", "")
+    if not clip_path:
+        return {"ok": False, "error": "clip_path required"}
+
+    # Find the clip in jobs
+    jobs = load_clip_jobs()
+    ci = None
+    for j in jobs.values():
+        for c in j.get("clips", []):
+            if c.get("path") == clip_path:
+                ci = c
+                break
+        if ci:
+            break
+
+    if not ci:
+        return {"ok": False, "error": "clip not found"}
+
+    # Find channel from job
+    job = None
+    for j in jobs.values():
+        if any(c.get("path") == clip_path for c in j.get("clips", [])):
+            job = j
+            break
+
+    channel_id = (job or {}).get("channel_id", "")
+    if not channel_id:
+        return {"ok": False, "error": "no channel associated with this clip"}
+
+    try:
+        _upload_single_clip(channel_id, ci)
+        return {"ok": True}
+    except Exception as e:
+        return {"ok": False, "error": str(e)[:200]}
 
 
 if __name__ == "__main__":
