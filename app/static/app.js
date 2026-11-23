@@ -587,7 +587,7 @@ function renderChannels(s) {
           </button>
           <select class="ch-fb-page" style="flex:1;min-width:120px;">
             <option value="">— Page —</option>
-            ${status.social_media && status.social_media.facebook ? status.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
+            ${s.social_media && s.social_media.facebook ? s.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
           </select>
           <button class="social-icon-btn ch-social-ig ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'connected' : ''}" title="Connect Instagram">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
@@ -979,7 +979,7 @@ function renderLongVideoChannels(s) {
           </button>
           <select class="ch-fb-page" style="flex:1;min-width:120px;">
             <option value="">— Page —</option>
-            ${status.social_media && status.social_media.facebook ? status.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
+            ${s.social_media && s.social_media.facebook ? s.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
           </select>
           <button class="social-icon-btn ch-social-ig ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'connected' : ''}" title="Connect Instagram">
             <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
