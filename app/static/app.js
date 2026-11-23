@@ -2381,6 +2381,12 @@ function renderClipChannels(s) {
         <button class="btn ch-connect">${ch.youtube ? (ch.connected ? "Re-sign in" : "Sign in to YouTube") : "Connect YouTube"}</button>
         <button class="btn btn-danger ch-del">Delete</button>
       </div>
+      <div class="clip-links-container">
+        <div class="clip-links-header">
+          <span class="muted small">📥 Video Links</span>
+          <button class="btn btn-small clip-add-video-btn">+ Add Video</button>
+        </div>
+      </div>
       <p class="ch-msg hint"></p>`;
     const q = (sel) => card.querySelector(sel);
     const msg = q(".ch-msg");
@@ -2595,6 +2601,22 @@ function renderClipChannels(s) {
     }
     const outroDel = q(".ch-outro-del");
     if (outroDel) outroDel.onclick = () => deleteAsset("outro", outroDel, q(".ch-outro-status"));
+
+    // Video links section inside the channel card
+    const clipLinksContainer = q(".clip-links-container");
+    if (clipLinksContainer) {
+      const addVideoBtn = q(".clip-add-video-btn");
+      if (addVideoBtn) {
+        addVideoBtn.onclick = () => {
+          const linkBox = createClipBox(ch.id);
+          clipLinksContainer.insertBefore(linkBox, addVideoBtn);
+        };
+      }
+      // Create initial link box
+      const linkBox = createClipBox(ch.id);
+      clipLinksContainer.insertBefore(linkBox, q(".clip-add-video-btn"));
+    }
+
     box.appendChild(card);
   });
 }
@@ -2619,12 +2641,22 @@ $("addClipChannel").onclick = async () => {
 // Clipping Story — per-box URL system
 let clipBoxCounter = 0;
 
-function createClipBox() {
+function createClipBox(channelId) {
   clipBoxCounter++;
   const boxId = `clipBox${clipBoxCounter}`;
   const box = document.createElement("div");
   box.className = "clip-url-box";
   box.id = boxId;
+  if (channelId) box.dataset.channelId = channelId;
+
+  const channelField = channelId ? '' : `
+      <div class="field">
+        <label>Channel</label>
+        <select class="clip-channel-input">
+          <option value="">— Save only —</option>
+        </select>
+      </div>`;
+
   box.innerHTML = `
     <div class="clip-url-box-header">
       <span class="box-num">#${clipBoxCounter}</span>
@@ -2654,12 +2686,7 @@ function createClipBox() {
           <option value="hi">Hindi</option>
         </select>
       </div>
-      <div class="field">
-        <label>Channel</label>
-        <select class="clip-channel-input">
-          <option value="">— Save only —</option>
-        </select>
-      </div>
+      ${channelField}
     </div>
     <div class="clip-url-box-actions">
       <label class="check"><input type="checkbox" class="clip-auto-upload-input" checked> Auto-upload</label>
@@ -2670,17 +2697,19 @@ function createClipBox() {
     <p class="clip-url-box-msg"></p>
   `;
 
-  // Populate channel dropdown — only clipping channels
-  const channelSel = box.querySelector(".clip-channel-input");
-  if (status && status.channels) {
-    status.channels.forEach(ch => {
-      if (ch.type === "clipping" && ch.youtube_channel_id) {
-        const opt = document.createElement("option");
-        opt.value = ch.id;
-        opt.textContent = ch.name;
-        channelSel.appendChild(opt);
-      }
-    });
+  // Populate channel dropdown if not fixed to a channel
+  if (!channelId) {
+    const channelSel = box.querySelector(".clip-channel-input");
+    if (channelSel && status && status.channels) {
+      status.channels.forEach(ch => {
+        if (ch.type === "clipping" && ch.youtube_channel_id) {
+          const opt = document.createElement("option");
+          opt.value = ch.id;
+          opt.textContent = ch.name;
+          channelSel.appendChild(opt);
+        }
+      });
+    }
   }
 
   // Clip button handler
@@ -2691,7 +2720,7 @@ function createClipBox() {
     const numClips = parseInt(box.querySelector(".clip-count-input").value) || 5;
     const clipDuration = parseInt(box.querySelector(".clip-duration-input").value) || 60;
     const language = box.querySelector(".clip-language-input").value;
-    const channelId = box.querySelector(".clip-channel-input").value;
+    const channelId = box.dataset.channelId || (box.querySelector(".clip-channel-input")?.value || "");
     const autoUpload = box.querySelector(".clip-auto-upload-input").checked;
     const schedule = box.querySelector(".clip-schedule-input").checked;
 
@@ -2740,25 +2769,8 @@ function showBoxMsg(box, msg, type) {
   el.className = "clip-url-box-msg" + (type ? ` ${type}` : "");
 }
 
-// Add clip URL box button
-const addClipUrlBtn = $("addClipUrl");
-if (addClipUrlBtn) {
-  addClipUrlBtn.onclick = () => {
-    const container = $("clipUrlBoxes");
-    if (container) {
-      const box = createClipBox();
-      container.appendChild(box);
-    }
-  };
-}
-
-// Initialize with one box
-function initClipBoxes() {
-  const container = $("clipUrlBoxes");
-  if (container && container.children.length === 0) {
-    container.appendChild(createClipBox());
-  }
-}
+// Clipping boxes are now inside each channel card — no global init needed
+function initClipBoxes() { /* no-op, boxes are per-channel */ }
 
 // Render active clip jobs
 function renderClipJobs() {
