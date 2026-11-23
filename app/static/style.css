@@ -330,6 +330,7 @@ a:hover { text-decoration: underline; }
 .btn-ghost-inline { background: none; border: none; color: var(--muted); cursor: pointer; font-size: 0.8rem; }
 .btn-ghost-inline:hover { color: var(--text); }
 .btn-small { padding: 0.35rem 0.8rem; font-size: 0.78rem; }
+.btn-xs { padding: 0.2rem 0.5rem; font-size: 0.75rem; min-width: 1.6rem; text-align: center; }
 .checklist { list-style: none; margin-bottom: 1rem; }
 .checklist li { font-size: 0.9rem; padding: 0.4rem 0; }
 .checklist li.ok { color: var(--green); }

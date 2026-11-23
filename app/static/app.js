@@ -678,7 +678,7 @@ function renderChannels(s) {
     q(".ch-gen").onclick = async () => {
       const res = await API.post("/api/generate", { channel_id: ch.id });
       if (res.ok) {
-        flash(msg, res.message || (res.queued ? "⏱ Queued next — starts right after the current video finishes." : "▶ Started — watch the log."));
+        flash(msg, res.message || "Added to queue.");
       } else {
         flash(msg, `✗ ${res.error}`);
       }
@@ -1066,7 +1066,7 @@ function renderLongVideoChannels(s) {
     q(".ch-gen").onclick = async () => {
       const res = await API.post("/api/generate", { channel_id: ch.id });
       if (res.ok) {
-        flash(msg, res.message || (res.queued ? "⏱ Queued next — starts right after the current video finishes." : "▶ Started — watch the log."));
+        flash(msg, res.message || "Added to queue.");
       } else {
         flash(msg, `✗ ${res.error}`);
       }
@@ -1308,7 +1308,7 @@ function buildProgressHtml(progress, status) {
   return '<span class="muted small">—</span>';
 }
 
-/* ============ QUEUE TABLE (generating + queued only, no ready uploads) ============ */
+/* ============ QUEUE TABLE (generating + queued, with priority controls) ============ */
 function renderQueue(s) {
   const rows = $("queueRows");
   const empty = $("queueEmpty");
@@ -1317,7 +1317,7 @@ function renderQueue(s) {
 
   const items = [];
 
-  // Currently generating
+  // Currently generating (position #1 — running)
   if (s.running) {
     const ch = s.channels?.find(c => c.id === s.running_channel_id);
     const etaSec = s.running_eta || 0;
@@ -1325,6 +1325,7 @@ function renderQueue(s) {
     const prog = s.running_progress || null;
     const chType = ch?.type || "shorts";
     items.push({
+      queueIndex: -1,  // -1 = running (not in S.queue)
       channel: ch?.name || s.running_channel || "Unknown",
       type: chType,
       status: "generating",
@@ -1335,27 +1336,28 @@ function renderQueue(s) {
     });
   }
 
-  // Queued items
+  // Queued items (position #2, #3, #4, ...)
   if (s.queue && s.queue.length > 0) {
     s.queue.forEach((q, i) => {
       const ch = s.channels?.find(c => c.id === q.channel_id);
-      let statusLabel = i === 0 ? "⏩ Next in queue" : `#${i + 1} in queue`;
+      let statusLabel = i === 0 ? "⏩ Next" : `#${i + 2}`;
       // Show topic info for batch items
       if (q.trigger && q.trigger.startsWith("topic:")) {
         const topic = q.trigger.slice(6);
-        statusLabel = `#${i + 1} — ${topic.length > 40 ? topic.slice(0, 40) + "…" : topic}`;
+        statusLabel = i === 0 ? `⏩ Next — ${topic.slice(0, 30)}…` : `#${i + 2} — ${topic.slice(0, 25)}…`;
       } else if (q.trigger && q.trigger.startsWith("batch-")) {
-        statusLabel = `#${i + 1} batch`;
+        statusLabel = i === 0 ? "⏩ Next batch" : `#${i + 2} batch`;
       }
       const chType = ch?.type || "shorts";
       items.push({
+        queueIndex: i,  // 0-based index in S.queue
         channel: ch?.name || q.channel_id || "Unknown",
         type: chType,
         status: "queued",
         statusLabel,
         estimated: "~10-20 min",
         progress: 0,
-        action: "remove"
+        action: "control"
       });
     });
   }
@@ -1373,24 +1375,41 @@ function renderQueue(s) {
 
   items.forEach((item) => {
     const tr = document.createElement("tr");
+    const posNum = item.queueIndex === -1 ? "▶" : (item.queueIndex + 2);
+    const typeLabel = item.type === "long_video" ? "🎬 Long" : "📱 Shorts";
+    const progressHtml = buildProgressHtml(item.progress, item.status);
+
+    let priorityHtml = "—";
     let actionHtml;
     if (item.action === "cancel") {
+      priorityHtml = "—";
       actionHtml = `<button class="btn btn-small btn-danger queue-cancel">Cancel</button>`;
-    } else if (item.action === "remove") {
-      actionHtml = `<button class="btn btn-small queue-remove">Remove</button>`;
+    } else if (item.action === "control") {
+      const idx = item.queueIndex;
+      const canMoveUp = idx > 0;
+      const canMoveDown = idx < (s.queue?.length || 0) - 1;
+      priorityHtml = `
+        <button class="btn btn-xs queue-move-up" title="Move up" ${canMoveUp ? "" : "disabled"}>↑</button>
+        <button class="btn btn-xs queue-move-down" title="Move down" ${canMoveDown ? "" : "disabled"}>↓</button>
+        <button class="btn btn-xs queue-bump" title="Bump to front">⬆</button>
+      `;
+      actionHtml = `<button class="btn btn-small btn-danger queue-remove">✗</button>`;
     } else {
       actionHtml = "—";
     }
-    const progressHtml = buildProgressHtml(item.progress, item.status);
-    const typeLabel = item.type === "long_video" ? "🎬 Long" : "📱 Shorts";
+
     tr.innerHTML = `
+      <td class="mono small">${posNum}</td>
       <td>${esc(item.channel)}</td>
       <td class="muted small">${typeLabel}</td>
       <td><span class="tag-${item.status}">${item.statusLabel}</span></td>
       <td class="muted small">${item.estimated}</td>
       <td>${progressHtml}</td>
+      <td>${priorityHtml}</td>
       <td>${actionHtml}</td>
     `;
+
+    // Cancel running
     const cancelBtn = tr.querySelector(".queue-cancel");
     if (cancelBtn) {
       cancelBtn.onclick = async () => {
@@ -1399,13 +1418,43 @@ function renderQueue(s) {
         refreshStatus();
       };
     }
+
+    // Move up
+    const moveUpBtn = tr.querySelector(".queue-move-up");
+    if (moveUpBtn) {
+      moveUpBtn.onclick = async () => {
+        const res = await API.post("/api/queue/move", { index: item.queueIndex, direction: "up" });
+        if (res.ok) refreshStatus();
+      };
+    }
+
+    // Move down
+    const moveDownBtn = tr.querySelector(".queue-move-down");
+    if (moveDownBtn) {
+      moveDownBtn.onclick = async () => {
+        const res = await API.post("/api/queue/move", { index: item.queueIndex, direction: "down" });
+        if (res.ok) refreshStatus();
+      };
+    }
+
+    // Bump to front
+    const bumpBtn = tr.querySelector(".queue-bump");
+    if (bumpBtn) {
+      bumpBtn.onclick = async () => {
+        const res = await API.post("/api/queue/bump", { index: item.queueIndex });
+        if (res.ok) refreshStatus();
+      };
+    }
+
+    // Remove from queue
     const removeBtn = tr.querySelector(".queue-remove");
     if (removeBtn) {
       removeBtn.onclick = async () => {
-        const res = await API.post("/api/cancel");
-        refreshStatus();
+        const res = await API.post("/api/queue/remove", { index: item.queueIndex });
+        if (res.ok) refreshStatus();
       };
     }
+
     rows.appendChild(tr);
   });
 }

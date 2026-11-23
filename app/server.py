@@ -1885,10 +1885,8 @@ class GenerateIn(BaseModel):
 
 @app.post("/api/generate")
 def generate(g: GenerateIn = GenerateIn()):
-    """Generate a video for a channel immediately.
-    When called from a channel's "Generate now" button, it queues at the FRONT
-    so it runs right after the currently generating video finishes.
-    The fair round-robin rules resume after this priority job completes.
+    """Generate a video for a channel. Adds to the end of the queue normally.
+    Priority reordering is done from the queue table via /api/queue/move and /api/queue/bump.
     """
     chs = load_channels()
     if not chs:
@@ -1896,11 +1894,9 @@ def generate(g: GenerateIn = GenerateIn()):
     cid = g.channel_id or next((c["id"] for c in chs if c.get("enabled")), chs[0]["id"])
     if not get_channel(cid):
         return {"ok": False, "error": "unknown channel"}
-    # Check daily quota before allowing priority generate
     ch = get_channel(cid)
     today_str = datetime.now().strftime('%Y-%m-%d')
     daily = max(1, ch.get("daily_video_count", 1))
-    key = f"{cid}:{today_str}"
     uploads = load_json(UPLOADS_FILE, {})
     uploaded = sum(1 for v in uploads.values() if v.get("channel_id") == cid and v.get("date", "").startswith(today_str))
     pending = load_pending_uploads()
@@ -1908,11 +1904,12 @@ def generate(g: GenerateIn = GenerateIn()):
     total = uploaded + pending_count
     if total >= daily:
         return {"ok": False, "error": f"daily quota reached ({total}/{daily}) — try again tomorrow"}
-    if not enqueue(cid, "manual", priority=True):
+    if not enqueue(cid, "manual"):
         return {"ok": False, "error": "this channel is already running or queued"}
-    position = 1 if S.running else 0
-    if position == 1:
-        return {"ok": True, "queued": True, "message": "Queued next — starts right after the current video finishes."}
+    with S.lock:
+        pos = len(S.queue)
+    if S.running:
+        return {"ok": True, "queued": True, "message": f"Added to queue (position #{pos})."}
     return {"ok": True, "queued": False, "message": "Started — watch the log."}
 
 
@@ -1926,6 +1923,66 @@ def cancel():
         S.proc.terminate()
         return {"ok": True, "cancelled": True, "dropped": dropped}
     return {"ok": True, "cancelled": False, "dropped": dropped}
+
+
+class QueueMoveIn(BaseModel):
+    index: int  # 0-based index in S.queue
+    direction: str = "up"  # "up" or "down"
+
+
+@app.post("/api/queue/move")
+def queue_move(qm: QueueMoveIn):
+    """Move a queued item up or down in the queue order."""
+    with S.lock:
+        if not S.queue:
+            return {"ok": False, "error": "queue is empty"}
+        idx = qm.index
+        if idx < 0 or idx >= len(S.queue):
+            return {"ok": False, "error": "invalid index"}
+        if qm.direction == "up":
+            new_idx = max(0, idx - 1)
+        else:
+            new_idx = min(len(S.queue) - 1, idx + 1)
+        if new_idx == idx:
+            return {"ok": True, "message": "already at edge"}
+        S.queue[idx], S.queue[new_idx] = S.queue[new_idx], S.queue[idx]
+    return {"ok": True, "message": f"moved to position #{new_idx + 1}"}
+
+
+class QueueBumpIn(BaseModel):
+    index: int  # 0-based index in S.queue
+
+
+@app.post("/api/queue/bump")
+def queue_bump(qb: QueueBumpIn):
+    """Bump a queued item to the front of the queue (runs next after current video)."""
+    with S.lock:
+        if not S.queue:
+            return {"ok": False, "error": "queue is empty"}
+        idx = qb.index
+        if idx < 0 or idx >= len(S.queue):
+            return {"ok": False, "error": "invalid index"}
+        item = S.queue.pop(idx)
+        S.queue.insert(0, item)
+    return {"ok": True, "message": "bumped to front"}
+
+
+class QueueRemoveIn(BaseModel):
+    index: int  # 0-based index in S.queue
+
+
+@app.post("/api/queue/remove")
+def queue_remove(qr: QueueRemoveIn):
+    """Remove a specific item from the queue by index."""
+    with S.lock:
+        if not S.queue:
+            return {"ok": False, "error": "queue is empty"}
+        idx = qr.index
+        if idx < 0 or idx >= len(S.queue):
+            return {"ok": False, "error": "invalid index"}
+        removed = S.queue.pop(idx)
+    ch_name = next((ch["name"] for ch in load_channels() if ch["id"] == removed[0]), removed[0])
+    return {"ok": True, "message": f"removed '{ch_name}' from queue"}
 
 
 @app.post("/api/pause")
