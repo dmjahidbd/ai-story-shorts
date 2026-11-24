@@ -2256,7 +2256,7 @@ let clipChannelSig = "";
 
 function renderClipChannels(s) {
   const clipChannels = (s.channels || []).filter(ch => ch.type === "clipping");
-  const sig = JSON.stringify(clipChannels.map((c) => [c.id, c.connected, c.youtube, c.client_secret_file]));
+  const sig = JSON.stringify(clipChannels.map((c) => [c.id, c.connected, c.youtube]));
   const box = $("clipChannelCards");
   if (!box) return;
   if (sig === clipChannelSig) {
@@ -2269,13 +2269,10 @@ function renderClipChannels(s) {
   clipChannelSig = sig;
   box.innerHTML = clipChannels.length ? "" : "<p class='hint'>No clipping channels yet — add one above.</p>";
   const dailyOpts = s.daily_video_options || {};
-  const scriptOpts = { "": "Use global setting", ...Object.fromEntries(s.script_providers.map((p) => [p, providerLabel(p)])) };
-  const imageOpts = { "": "Use global setting", ...s.image_providers };
   clipChannels.forEach((ch) => {
     const card = document.createElement("div");
     card.className = "ch-card";
     card.dataset.cid = ch.id;
-    const nicheOptsSelected = options(s.niches, ch.niche || "mixed");
     card.innerHTML = `
       <div class="ch-head">
         <input class="ch-name" type="text" value="${esc(ch.name)}" aria-label="Channel name">
@@ -2283,102 +2280,20 @@ function renderClipChannels(s) {
       </div>
       <p class="ch-status hint">${esc(channelStatusText(ch))}</p>
       <div class="ch-grid">
-        <div class="field"><label>Niche</label>
-          <select class="ch-niche">${nicheOptsSelected}</select>
-          <p class="hint small">One niche per channel. Duplicate this channel to use a different niche.</p>
-        </div>
-        <div class="field"><label>Language</label><select class="ch-language">${options(s.languages, ch.language)}</select></div>
-        <div class="field"><label>Videos per day</label><select class="ch-daily">${options(dailyOpts, String(ch.daily_video_count || 1))}</select></div>
-        <div class="field"><label>Video length</label><select class="ch-length">${options(s.length_options, ch.length || "long")}</select></div>
-        <div class="field ${ch.youtube ? "" : "hidden"}"><label>YouTube visibility</label>
-          <select class="ch-privacy">${options({ public: "Public", unlisted: "Unlisted", private: "Private" }, ch.privacy)}</select></div>
+        <div class="field"><label>Clips per day</label><select class="ch-daily">${options(dailyOpts, String(ch.daily_video_count || 5))}</select></div>
+        <div class="field"><label>Default clip length (sec)</label>
+          <select class="ch-clip-length">
+            <option value="30" ${ch.clip_duration == 30 ? "selected" : ""}>30s</option>
+            <option value="60" ${ch.clip_duration == 60 || !ch.clip_duration ? "selected" : ""}>60s</option>
+            <option value="90" ${ch.clip_duration == 90 ? "selected" : ""}>90s</option>
+            <option value="120" ${ch.clip_duration == 120 ? "selected" : ""}>120s</option>
+          </select></div>
       </div>
-      <div class="field ch-custom ${(ch.niche || "mixed") === "custom" ? "" : "hidden"}">
-        <label>Describe your custom niche</label>
-        <input class="ch-custom-niche" type="text" value="${esc(ch.custom_niche)}" placeholder="e.g. space facts and astronomy mysteries for teens">
-      </div>
-      <details class="adv"><summary>Advanced</summary>
-        <div class="ch-grid">
-          <div class="field"><label>Script provider</label><select class="ch-script">${options(scriptOpts, ch.script_provider || "")}</select></div>
-          <div class="field"><label>Image provider</label><select class="ch-image">${options(imageOpts, ch.image_provider || "")}</select></div>
-        </div>
-        <label class="check ${ch.youtube ? "" : "hidden"}"><input type="checkbox" class="ch-kids" ${ch.made_for_kids ? "checked" : ""}>
-          Made for kids (required by YouTube if your audience is children)</label>
-        <div class="field ${ch.youtube ? "" : "hidden"}" style="margin-top:8px">
-          <label>OAuth client_secret.json (for this channel)</label>
-          <div class="row" style="gap:8px;align-items:center">
-            <input type="file" class="ch-secret-input" accept=".json" style="flex:1">
-            <button class="btn ch-secret-upload">Upload</button>
-            <button class="btn btn-danger ch-secret-del ${ch.client_secret_file ? "" : "hidden"}">Remove</button>
-            <span class="ch-secret-status hint small">${ch.client_secret_file ? "✓ JSON uploaded" : "Using global JSON"}</span>
-          </div>
-          <p class="hint small">Upload a separate Google OAuth client_secret.json for this channel.</p>
-        </div>
-      </details>
-      <details class="adv">
-        <summary>Video editing</summary>
-        <div class="field">
-          <label>Watermark text</label>
-          <input type="text" class="ch-watermark" value="${esc(ch.watermark_text || "")}" placeholder="e.g. My Channel Name">
-          <p class="hint small">Text shown at bottom-right of every video. Leave empty for no watermark.</p>
-        </div>
-        <div class="field">
-          <label>Custom thumbnail</label>
-          <div class="row" style="gap:8px;align-items:center">
-            <input type="file" class="ch-thumb-input" accept="image/*" style="flex:1">
-            <button class="btn ch-thumb-upload">Upload</button>
-            <button class="btn btn-danger ch-thumb-del ${ch.thumbnail_file ? "" : "hidden"}">Remove</button>
-            <span class="ch-thumb-status hint small">${ch.thumbnail_file ? "✓ Uploaded" : "None"}</span>
-          </div>
-          <p class="hint small">1280×720 recommended. Used when uploading to YouTube.</p>
-        </div>
-        <div class="field">
-          <label>Intro clip</label>
-          <div class="row" style="gap:8px;align-items:center">
-            <input type="file" class="ch-intro-input" accept="video/*" style="flex:1">
-            <button class="btn ch-intro-upload">Upload</button>
-            <button class="btn btn-danger ch-intro-del ${ch.intro_file ? "" : "hidden"}">Remove</button>
-            <span class="ch-intro-status hint small">${ch.intro_file ? "✓ Uploaded" : "None"}</span>
-          </div>
-          <p class="hint small">Short MP4 clip played before each video (1-3 seconds).</p>
-        </div>
-        <div class="field">
-          <label>Outro clip</label>
-          <div class="row" style="gap:8px;align-items:center">
-            <input type="file" class="ch-outro-input" accept="video/*" style="flex:1">
-            <button class="btn ch-outro-upload">Upload</button>
-            <button class="btn btn-danger ch-outro-del ${ch.outro_file ? "" : "hidden"}">Remove</button>
-            <span class="ch-outro-status hint small">${ch.outro_file ? "✓ Uploaded" : "None"}</span>
-          </div>
-          <p class="hint small">Short MP4 clip played after each video (1-3 seconds).</p>
-        </div>
-        <button class="btn ch-save-watermark">Save watermark</button>
-      </details>
-      <details class="adv">
-        <summary>Social media</summary>
-        <p class="hint small">After YouTube upload, videos are auto-posted to connected platforms.</p>
-        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
-          <span class="muted small">Post to:</span>
-          <button class="social-icon-btn ch-social-fb ${ch.fb_page_id ? 'connected' : ''}" title="Select Facebook Page">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.fb_page_id ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>
-          </button>
-          <select class="ch-fb-page" style="flex:1;min-width:120px;">
-            <option value="">— Page —</option>
-            ${s.social_media && s.social_media.facebook ? s.social_media.facebook.map(p => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("") : ""}
-          </select>
-          <button class="social-icon-btn ch-social-ig ${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'connected' : ''}" title="Connect Instagram">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.meta && ch.meta.instagram && ch.meta.instagram.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
-          </button>
-          <button class="social-icon-btn ch-social-tt ${ch.tiktok && ch.tiktok.connected ? 'connected' : ''}" title="Connect TikTok">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.tiktok && ch.tiktok.connected ? 'currentColor' : 'none'}" stroke="currentColor" stroke-width="2"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
-          </button>
-        </div>
-      </details>
       <div class="ch-actions">
         <button class="btn btn-primary ch-save">Save</button>
-        <button class="btn ch-gen">Generate now</button>
-        <button class="btn ch-dup" title="Duplicate this channel with same settings, then change niche">⧉ Duplicate</button>
-        <button class="btn ch-connect">${ch.youtube ? (ch.connected ? "Re-sign in" : "Sign in to YouTube") : "Connect YouTube"}</button>
+        <button class="btn ch-gen">Generate</button>
+        <button class="btn ch-dup">⧉ Duplicate</button>
+        <button class="btn ch-connect">${ch.youtube ? (ch.connected ? "Re-sign in" : "Sign in") : "Connect YouTube"}</button>
         <button class="btn btn-danger ch-del">Delete</button>
       </div>
       <div class="clip-links-container">
@@ -2390,118 +2305,30 @@ function renderClipChannels(s) {
       <p class="ch-msg hint"></p>`;
     const q = (sel) => card.querySelector(sel);
     const msg = q(".ch-msg");
-    // Facebook Page selector
-    const fbPageSelect = q(".ch-fb-page");
-    if (fbPageSelect) {
-      fbPageSelect.onchange = async () => {
-        const res = await API.post(`/api/channels/${ch.id}/fb-page`, { fb_page_id: fbPageSelect.value });
-        if (res.ok) {
-          flash(msg, fbPageSelect.value ? "✓ Facebook Page selected" : "✓ Facebook Page cleared");
-          const fbBtn = q(".ch-social-fb");
-          if (fbBtn) {
-            fbBtn.classList.toggle('connected', !!fbPageSelect.value);
-            fbBtn.querySelector('svg').setAttribute('fill', fbPageSelect.value ? 'currentColor' : 'none');
-          }
-          clipChannelSig = ""; refreshStatus();
-        } else flash(msg, `✗ ${res.error}`);
-      };
-    }
-    // Instagram connect button
-    const igBtn = q(".ch-social-ig");
-    if (igBtn) {
-      igBtn.onclick = async () => {
-        try {
-          const r = await API.post(`/api/channels/${ch.id}/meta/connect`);
-          if (!r.ok) { flash(msg, r.error || "Failed"); return; }
-          const pop = window.open(r.auth_url, 'meta-signin-' + Date.now(), 'width=520,height=680,menubar=no,toolbar=no,location=no');
-          if (!pop || pop.closed) { flash(msg, "Popup blocked"); return; }
-          let attempts = 0;
-          const poll = setInterval(async () => {
-            attempts++;
-            try {
-              const st = await API.get("/api/status");
-              const chData = (st.channels || []).find(c => c.id === ch.id);
-              if (chData && chData.meta && chData.meta.instagram && chData.meta.instagram.connected) {
-                clearInterval(poll);
-                igBtn.classList.add('connected');
-                igBtn.querySelector('svg').setAttribute('fill', 'currentColor');
-                refresh();
-              }
-            } catch(e) {}
-            if (pop && pop.closed) { clearInterval(poll); }
-            if (attempts >= 120) { clearInterval(poll); flash(msg, "Timeout"); }
-          }, 1000);
-        } catch(e) { flash(msg, "Error: " + e.message); }
-      };
-    }
-    // TikTok connect button
-    const ttBtn = q(".ch-social-tt");
-    if (ttBtn) {
-      ttBtn.onclick = async () => {
-        const r = await API.post("/api/social-media/connect", { platform: "tiktok" });
-        if (!r.ok) { flash(msg, r.error || "TikTok not configured"); return; }
-        const pop = window.open(r.url, 'tiktok-signin-' + Date.now(), 'width=520,height=680,menubar=no,toolbar=no,location=no');
-        if (!pop || pop.closed) { flash(msg, "Popup blocked"); return; }
-        let attempts = 0;
-        const poll = setInterval(async () => {
-          attempts++;
-          try {
-            const st = await API.get("/api/status");
-            const tkAccounts = (st.social_media || {}).tiktok || [];
-            if (tkAccounts.length > (s?.social_media?.tiktok?.length || 0)) {
-              clearInterval(poll);
-              ttBtn.classList.add('connected');
-              ttBtn.querySelector('svg').setAttribute('fill', 'currentColor');
-              refresh();
-            }
-          } catch(e) {}
-          if (pop && pop.closed) { clearInterval(poll); }
-          if (attempts >= 120) { clearInterval(poll); flash(msg, "Timeout"); }
-        }, 1000);
-      };
-    }
-    q(".ch-niche").onchange = () => {
-      q(".ch-custom").classList.toggle("hidden", q(".ch-niche").value !== "custom");
-    };
     q(".ch-save").onclick = async () => {
-      const niche = q(".ch-niche").value;
-      const fbPageVal = q(".ch-fb-page") ? q(".ch-fb-page").value : "";
       const res = await API.post(`/api/channels/${ch.id}`, {
-        name: q(".ch-name").value, enabled: q(".ch-enabled").checked,
-        niche: niche,
-        custom_niche: q(".ch-custom-niche").value,
-        language: q(".ch-language").value,
-        privacy: q(".ch-privacy").value,
-        made_for_kids: q(".ch-kids").checked,
-        script_provider: q(".ch-script").value,
-        image_provider: q(".ch-image").value,
-        length: q(".ch-length").value,
-        daily_video_count: parseInt(q(".ch-daily").value, 10) || 1,
-        fb_page_id: fbPageVal,
+        name: q(".ch-name").value,
+        enabled: q(".ch-enabled").checked,
+        daily_video_count: parseInt(q(".ch-daily").value, 10) || 5,
+        clip_duration: parseInt(q(".ch-clip-length").value, 10) || 60,
       });
       flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
       clipChannelSig = ""; refreshStatus();
     };
     q(".ch-gen").onclick = async () => {
       const res = await API.post("/api/generate", { channel_id: ch.id });
-      if (res.ok) {
-        flash(msg, res.message || "Added to queue.");
-      } else {
-        flash(msg, `✗ ${res.error}`);
-      }
+      if (res.ok) flash(msg, res.message || "Added to queue.");
+      else flash(msg, `✗ ${res.error}`);
       refreshStatus();
     };
     q(".ch-dup").onclick = async () => {
       const res = await API.post(`/api/channels/${ch.id}/duplicate`);
-      flash(msg, res.ok ? `✓ Duplicated as "${res.name}" — change niche and enable` : `✗ ${res.error}`);
+      flash(msg, res.ok ? `✓ Duplicated as "${res.name}"` : `✗ ${res.error}`);
       clipChannelSig = ""; refreshAll();
     };
     q(".ch-connect").onclick = async () => {
       const pop = window.open("", "_blank", "width=520,height=680");
-      if (!pop) {
-        flash(msg, "Popup blocked — please allow popups for this site and try again.");
-        return;
-      }
+      if (!pop) { flash(msg, "Popup blocked"); return; }
       const res = await API.post(`/api/channels/${ch.id}/connect`);
       if (!res.ok) { pop.close(); flash(msg, `✗ ${res.error}`); return; }
       pop.location.href = res.auth_url;
@@ -2509,100 +2336,11 @@ function renderClipChannels(s) {
       oauthDialog(ch.id, res, msg, pop);
     };
     q(".ch-del").onclick = async () => {
-      if (!confirm(`Delete channel "${ch.name}"? Its videos stay in app/output.`)) return;
+      if (!confirm(`Delete channel "${ch.name}"?`)) return;
       await API.del(`/api/channels/${ch.id}`);
       clipChannelSig = ""; refreshAll();
     };
-    const secretInput = q(".ch-secret-input");
-    const secretUpload = q(".ch-secret-upload");
-    const secretDel = q(".ch-secret-del");
-    const secretStatus = q(".ch-secret-status");
-    if (secretUpload) {
-      secretUpload.onclick = async () => {
-        const f = secretInput.files[0];
-        if (!f) { flash(msg, "Pick a client_secret.json file first."); return; }
-        secretUpload.disabled = true;
-        const res = await API.post(`/api/channels/${ch.id}/client-secret`, { content: await f.text() });
-        secretUpload.disabled = false;
-        if (res.ok) {
-          secretDel.classList.remove("hidden");
-          secretStatus.textContent = "✓ JSON uploaded";
-          flash(msg, "✓ client_secret.json saved for this channel");
-        } else flash(msg, `✗ ${res.error}`);
-      };
-    }
-    if (secretDel) {
-      secretDel.onclick = async () => {
-        if (!confirm("Remove the JSON file for this channel? It will use the global JSON again.")) return;
-        const res = await API.del(`/api/channels/${ch.id}/client-secret`);
-        if (res.ok) {
-          secretDel.classList.add("hidden");
-          secretStatus.textContent = "Using global JSON";
-          flash(msg, "✓ JSON removed — using global setting");
-        } else flash(msg, `✗ ${res.error}`);
-      };
-    }
-    // Video editing: watermark save
-    const saveWatermark = q(".ch-save-watermark");
-    if (saveWatermark) {
-      saveWatermark.onclick = async () => {
-        const res = await API.post(`/api/channels/${ch.id}/video-edit`, { watermark_text: q(".ch-watermark").value });
-        flash(msg, res.ok ? "✓ Watermark saved" : `✗ ${res.error}`);
-      };
-    }
-    // Video editing: asset upload helpers
-    const uploadAsset = async (type, inputEl, uploadBtn, delBtn, statusEl) => {
-      const f = inputEl.files[0];
-      if (!f) { flash(msg, "Pick a file first."); return; }
-      uploadBtn.disabled = true;
-      uploadBtn.textContent = "Uploading…";
-      try {
-        const formData = new FormData();
-        formData.append("type", type);
-        formData.append("file", f);
-        const res = await API.postForm(`/api/channels/${ch.id}/upload-asset`, formData);
-        if (res.ok) {
-          delBtn.classList.remove("hidden");
-          statusEl.textContent = "✓ Uploaded";
-          flash(msg, `✓ ${type} uploaded`);
-        } else flash(msg, `✗ ${res.error}`);
-      } finally {
-        uploadBtn.disabled = false;
-        uploadBtn.textContent = "Upload";
-      }
-    };
-    const deleteAsset = async (type, delBtn, statusEl) => {
-      if (!confirm(`Remove the ${type}?`)) return;
-      const res = await API.del(`/api/channels/${ch.id}/asset/${type}`);
-      if (res.ok) {
-        delBtn.classList.add("hidden");
-        statusEl.textContent = "None";
-        flash(msg, `✓ ${type} removed`);
-      } else flash(msg, `✗ ${res.error}`);
-    };
-    // Thumbnail
-    const thumbUpload = q(".ch-thumb-upload");
-    if (thumbUpload) {
-      thumbUpload.onclick = () => uploadAsset("thumbnail", q(".ch-thumb-input"), thumbUpload, q(".ch-thumb-del"), q(".ch-thumb-status"));
-    }
-    const thumbDel = q(".ch-thumb-del");
-    if (thumbDel) thumbDel.onclick = () => deleteAsset("thumbnail", thumbDel, q(".ch-thumb-status"));
-    // Intro
-    const introUpload = q(".ch-intro-upload");
-    if (introUpload) {
-      introUpload.onclick = () => uploadAsset("intro", q(".ch-intro-input"), introUpload, q(".ch-intro-del"), q(".ch-intro-status"));
-    }
-    const introDel = q(".ch-intro-del");
-    if (introDel) introDel.onclick = () => deleteAsset("intro", introDel, q(".ch-intro-status"));
-    // Outro
-    const outroUpload = q(".ch-outro-upload");
-    if (outroUpload) {
-      outroUpload.onclick = () => uploadAsset("outro", q(".ch-outro-input"), outroUpload, q(".ch-outro-del"), q(".ch-outro-status"));
-    }
-    const outroDel = q(".ch-outro-del");
-    if (outroDel) outroDel.onclick = () => deleteAsset("outro", outroDel, q(".ch-outro-status"));
-
-    // Video links section inside the channel card
+    // Video links section
     const clipLinksContainer = q(".clip-links-container");
     if (clipLinksContainer) {
       const addVideoBtn = q(".clip-add-video-btn");
@@ -2612,11 +2350,9 @@ function renderClipChannels(s) {
           clipLinksContainer.insertBefore(linkBox, addVideoBtn);
         };
       }
-      // Create initial link box
       const linkBox = createClipBox(ch.id);
       clipLinksContainer.insertBefore(linkBox, q(".clip-add-video-btn"));
     }
-
     box.appendChild(card);
   });
 }
@@ -2638,63 +2374,29 @@ $("addClipChannel").onclick = async () => {
   refreshAll();
 };
 
-// Clipping Story — per-box URL system
+// Clipping Story — simplified per-box URL system
 let clipBoxCounter = 0;
 
 function createClipBox(channelId) {
   clipBoxCounter++;
-  const boxId = `clipBox${clipBoxCounter}`;
   const box = document.createElement("div");
   box.className = "clip-url-box";
-  box.id = boxId;
   if (channelId) box.dataset.channelId = channelId;
-
-  const channelField = channelId ? '' : `
-      <div class="field">
-        <label>Channel</label>
-        <select class="clip-channel-input">
-          <option value="">— Save only —</option>
-        </select>
-      </div>`;
 
   box.innerHTML = `
     <div class="clip-url-box-header">
-      <span class="box-num">#${clipBoxCounter}</span>
-      <input type="text" placeholder="https://youtube.com/watch?v=... or any video link" class="clip-url-input">
-      <button class="btn-remove-box" title="Remove" onclick="removeClipBox('${boxId}')">✕</button>
+      <span class="box-num">Link #${clipBoxCounter}</span>
+      <button class="btn btn-small clip-remove-btn" title="Remove">✕</button>
+    </div>
+    <div class="field">
+      <label>Video URL</label>
+      <input type="url" class="clip-url-input" placeholder="https://youtube.com/watch?v=... or any video link">
     </div>
     <div class="clip-url-box-grid">
       <div class="field">
         <label>Clips to extract</label>
         <input type="number" min="1" max="20" value="5" class="clip-count-input">
       </div>
-      <div class="field">
-        <label>Clip length (sec)</label>
-        <input type="number" min="15" max="120" value="60" class="clip-duration-input">
-      </div>
-      <div class="field">
-        <label>Language</label>
-        <select class="clip-language-input">
-          <option value="">Auto-detect</option>
-          <option value="en">English</option>
-          <option value="bn">Bengali</option>
-          <option value="ro">Romanian</option>
-          <option value="es">Spanish</option>
-          <option value="fr">French</option>
-          <option value="de">German</option>
-          <option value="ar">Arabic</option>
-          <option value="hi">Hindi</option>
-        </select>
-      </div>
-      <div class="field">
-        <label>After clipping</label>
-        <select class="clip-upload-mode-input">
-          <option value="schedule" selected>⏰ Schedule across the day</option>
-          <option value="now">⚡ Upload immediately</option>
-          <option value="save">💾 Save only (no upload)</option>
-        </select>
-      </div>
-      ${channelField}
     </div>
     <div class="clip-url-box-actions">
       <button class="btn btn-primary btn-small clip-start-btn">🎬 Clip</button>
@@ -2702,31 +2404,12 @@ function createClipBox(channelId) {
     <p class="clip-url-box-msg"></p>
   `;
 
-  // Populate channel dropdown if not fixed to a channel
-  if (!channelId) {
-    const channelSel = box.querySelector(".clip-channel-input");
-    if (channelSel && status && status.channels) {
-      status.channels.forEach(ch => {
-        if (ch.type === "clipping" && ch.youtube_channel_id) {
-          const opt = document.createElement("option");
-          opt.value = ch.id;
-          opt.textContent = ch.name;
-          channelSel.appendChild(opt);
-        }
-      });
-    }
-  }
-
-  // Clip button handler
   const clipBtn = box.querySelector(".clip-start-btn");
   clipBtn.onclick = async () => {
     const url = box.querySelector(".clip-url-input").value.trim();
-    if (!url) { showBoxMsg(box, "Enter a video URL", "err"); return; }
+    if (!url) { showBoxMsg(box, "Enter a video URL first.", "err"); return; }
     const numClips = parseInt(box.querySelector(".clip-count-input").value) || 5;
-    const clipDuration = parseInt(box.querySelector(".clip-duration-input").value) || 60;
-    const language = box.querySelector(".clip-language-input").value;
-    const channelId = box.dataset.channelId || (box.querySelector(".clip-channel-input")?.value || "");
-    const uploadMode = box.querySelector(".clip-upload-mode-input")?.value || "schedule";
+    const channelId = box.dataset.channelId || "";
 
     clipBtn.disabled = true;
     clipBtn.textContent = "⏳ Clipping...";
@@ -2734,37 +2417,25 @@ function createClipBox(channelId) {
 
     try {
       const res = await API.post("/api/clipping/start", {
-        urls: [url], num_clips: numClips, clip_duration: clipDuration,
-        language, channel_id: channelId, upload_mode: uploadMode,
+        urls: [url], num_clips: numClips,
+        channel_id: channelId, upload_mode: "schedule",
       });
       if (res.ok) {
         showBoxMsg(box, `✓ Job started! ~${numClips} clips expected.`, "ok");
-        box.querySelector(".clip-url-input").value = "";
       } else {
         showBoxMsg(box, `✗ ${res.error || "Failed"}`, "err");
       }
     } catch (e) {
       showBoxMsg(box, `✗ ${e.message}`, "err");
     }
-
     clipBtn.disabled = false;
     clipBtn.textContent = "🎬 Clip";
   };
 
+  const removeBtn = box.querySelector(".clip-remove-btn");
+  if (removeBtn) removeBtn.onclick = () => box.remove();
+
   return box;
-}
-
-function removeClipBox(boxId) {
-  const box = document.getElementById(boxId);
-  if (box) box.remove();
-  renumberClipBoxes();
-}
-
-function renumberClipBoxes() {
-  const boxes = document.querySelectorAll(".clip-url-box");
-  boxes.forEach((box, i) => {
-    box.querySelector(".box-num").textContent = `#${i + 1}`;
-  });
 }
 
 function showBoxMsg(box, msg, type) {
@@ -2772,9 +2443,6 @@ function showBoxMsg(box, msg, type) {
   el.textContent = msg;
   el.className = "clip-url-box-msg" + (type ? ` ${type}` : "");
 }
-
-// Clipping boxes are now inside each channel card — no global init needed
-function initClipBoxes() { /* no-op, boxes are per-channel */ }
 
 // Render active clip jobs
 function renderClipJobs() {
