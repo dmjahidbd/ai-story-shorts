@@ -32,8 +32,10 @@ cd path/to/ai-story-shorts
 bash setup.sh
 ```
 
-Installs ffmpeg (via Homebrew if missing) and all Python packages into a private
-`.venv`. Nothing is installed system-wide except Homebrew/ffmpeg.
+Installs ffmpeg (via Homebrew if missing), Deno when Homebrew is available, and
+all Python packages into a private `.venv`. Deno and yt-dlp's EJS scripts are
+required for YouTube clipping downloads; they let yt-dlp solve YouTube's current
+JavaScript challenge. Nothing is installed system-wide except Homebrew/ffmpeg/Deno.
 
 ### Step 2 — Open the panel
 Double-click **Start Panel.command** (or `bash start_server.sh`). Your browser

@@ -6,7 +6,11 @@ channel on its own schedule, and uploads finished videos to the YouTube
 channel they were made for.
 """
 import json
+import hashlib
+import math
 import os
+import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -28,7 +32,7 @@ def _fix_path():
 
 _fix_path()
 
-from fastapi import FastAPI
+from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -192,6 +196,9 @@ CHANNEL_DEFAULTS = {
     "language": "en", "interval_minutes": 1440, "privacy": "public",
     "made_for_kids": False, "script_provider": "", "image_provider": "", "length": "long",
     "daily_video_count": 1,    # how many videos to generate per day
+    "clip_duration": 60,
+    "clip_uploads_per_day": 5,
+    "clip_sources": [],
     "watermark_text": "",      # text watermark on videos
     "thumbnail_file": "",      # custom thumbnail filename
     "intro_file": "",          # intro clip filename
@@ -208,6 +215,8 @@ MUSIC_DIR = ROOT / "music"
 def load_channels():
     chs = load_json(CHANNELS_FILE, [])
     for ch in chs:
+        if ch.get("type") == "clipping" and "clip_uploads_per_day" not in ch:
+            ch["clip_uploads_per_day"] = ch.get("daily_video_count", 5)
         for k, v in CHANNEL_DEFAULTS.items():
             ch.setdefault(k, v)
         if ch.get("youtube") and not ch.get("token_file"):
@@ -222,6 +231,32 @@ def save_channels(chs):
 
 def get_channel(cid):
     return next((c for c in load_channels() if c["id"] == cid), None)
+
+
+def normalize_clip_sources(sources):
+    normalized = []
+    for index, source in enumerate(sources or []):
+        if not isinstance(source, dict):
+            continue
+        url = str(source.get("url") or "").strip()
+        source_file_id = str(source.get("source_file_id") or "").strip()
+        if not re.fullmatch(r"[a-f0-9]{32}", source_file_id):
+            source_file_id = ""
+        source_file_name = str(source.get("source_file_name") or "").replace("\\", "/").rsplit("/", 1)[-1][:200]
+        source_id = source.get("id") or hashlib.sha256(f"{index}\0{url}".encode("utf-8")).hexdigest()[:12]
+        try:
+            num_clips = int(source.get("num_clips", 5))
+        except (TypeError, ValueError):
+            num_clips = 5
+        normalized.append({
+            "id": str(source_id),
+            "url": url,
+            "source_file_id": source_file_id,
+            "source_file_name": source_file_name,
+            "num_clips": max(1, min(20, num_clips)),
+            "queued_key": str(source.get("queued_key") or ""),
+        })
+    return normalized
 
 
 def is_connected(ch):
@@ -494,7 +529,11 @@ def worker_loop():
                 job = S.queue.pop(0)
                 save_queue()
         if job:
-            run_pipeline(*job)
+            channel = get_channel(job[0])
+            if channel and channel.get("type") == "clipping":
+                S.log(f"skipping stale regular-queue job for clipping channel '{channel.get('name', job[0])}'")
+            else:
+                run_pipeline(*job)
         time.sleep(2)
 
 
@@ -546,7 +585,8 @@ def scheduler_loop():
             # --- Stage 2: Fair round-robin pre-generation ---
             # Rule: Every channel gets 1 ready video before any channel gets a 2nd.
             # This ensures no channel is delayed while another gets extra videos.
-            enabled_channels = [ch for ch in load_channels() if ch.get("enabled")]
+            enabled_channels = [ch for ch in load_channels()
+                                if ch.get("enabled") and ch.get("type") != "clipping"]
             if not enabled_channels:
                 pass
             else:
@@ -743,7 +783,7 @@ def upload_pending():
     n = 0
     if OUT.exists():
         for d in sorted(OUT.iterdir()):
-            if d.is_dir() and upload_one(d) not in (None, "offline"):
+            if d.name != "clips" and d.is_dir() and upload_one(d) not in (None, "offline"):
                 n += 1
     if n == 0:
         S.log("no pending uploads")
@@ -1174,15 +1214,24 @@ def reset_credentials(request: Request):
 
 
 def channel_view(ch, nr):
-    today = _get_today_count(ch["id"])
-    pending = _get_pending_for_channel(ch["id"])
-    daily = max(1, ch.get("daily_video_count", 1))
-    next_ts = nr.get(ch["id"]) if ch.get("enabled") else None
+    if ch.get("type") == "clipping":
+        today = _get_clip_uploaded_count(ch["id"], datetime.now().date())
+        clip_pending = load_clip_pending_uploads()
+        channel_pending = [item for item in clip_pending.values() if item.get("channel_id") == ch["id"]]
+        pending = len(channel_pending)
+        next_ts = min((item.get("upload_at", 0) for item in channel_pending), default=None)
+        daily = max(1, ch.get("clip_uploads_per_day", 5))
+    else:
+        today = _get_today_count(ch["id"])
+        pending = _get_pending_for_channel(ch["id"])
+        daily = max(1, ch.get("daily_video_count", 1))
+        next_ts = nr.get(ch["id"]) if ch.get("enabled") else None
     # Include next_run_iso for UI display (exact date/time)
     next_iso = datetime.fromtimestamp(next_ts).isoformat() if next_ts else None
     return dict(ch, connected=is_connected(ch),
                 next_run=next_ts, next_run_iso=next_iso,
-                queued=any(q[0] == ch["id"] for q in S.queue), running=S.running == ch["id"],
+                queued=(False if ch.get("type") == "clipping" else any(q[0] == ch["id"] for q in S.queue)),
+                running=(False if ch.get("type") == "clipping" else S.running == ch["id"]),
                 today_count=today, pending_count=pending, daily_quota=daily)
 
 
@@ -1388,11 +1437,15 @@ class ChannelSettings(BaseModel):
     image_provider: str = ""
     length: str = "long"
     daily_video_count: int = 1
+    clip_duration: int = 60
+    clip_uploads_per_day: int = 5
+    clip_sources: list[dict] = []
     watermark_text: str = ""
     thumbnail_file: str = ""
     intro_file: str = ""
     outro_file: str = ""
     fb_page_id: str = ""
+    post_to_facebook: bool = False
 
 
 @app.get("/api/channels")
@@ -1432,20 +1485,37 @@ def update_channel(cid: str, s: ChannelSettings):
     ch = next((c for c in chs if c["id"] == cid), None)
     if not ch:
         return {"ok": False, "error": "unknown channel"}
-    if s.length not in LENGTH_OPTIONS:
+    updates = s.model_dump(exclude_unset=True)
+    length = updates.get("length", ch.get("length", "long"))
+    daily_count = updates.get("daily_video_count", ch.get("daily_video_count", 1))
+    if length not in LENGTH_OPTIONS:
         return {"ok": False, "error": "unknown video length"}
-    if s.daily_video_count < 1:
+    if daily_count < 1:
         return {"ok": False, "error": "daily video count must be at least 1"}
-    if s.daily_video_count > 20:
+    if daily_count > 20:
         return {"ok": False, "error": "daily video count must be at most 20"}
-    was_enabled = ch["enabled"]
-    ch.update(s.model_dump())
+    clip_duration = updates.get("clip_duration", ch.get("clip_duration", 60))
+    if clip_duration < 5 or clip_duration > 600:
+        return {"ok": False, "error": "clip length must be between 5 and 600 seconds"}
+    if "clip_uploads_per_day" in updates:
+        if updates["clip_uploads_per_day"] < 1 or updates["clip_uploads_per_day"] > 100:
+            return {"ok": False, "error": "clipping upload quota must be between 1 and 100 per day"}
+    if "clip_sources" in updates:
+        normalized_sources = normalize_clip_sources(updates["clip_sources"])
+        old_source_keys = {source.get("id"): source.get("queued_key", "")
+                           for source in normalize_clip_sources(ch.get("clip_sources", []))}
+        for source in normalized_sources:
+            if not source.get("queued_key"):
+                source["queued_key"] = old_source_keys.get(source["id"], "")
+        updates["clip_sources"] = normalized_sources
+    was_enabled = ch.get("enabled", True)
+    ch.update(updates)
     ch["name"] = ch["name"].strip() or "Channel"
     save_channels(chs)
-    if s.enabled and not was_enabled:
+    if ch.get("enabled") and not was_enabled:
         set_next_run(cid, _calc_next_run_time(ch))
-    S.log(f"channel '{ch['name']}' saved: niche={s.niche}, {s.language}, "
-          f"{s.daily_video_count} video(s)/day, {'on' if s.enabled else 'paused'}")
+    S.log(f"channel '{ch['name']}' saved ({ch.get('type', 'shorts')}), "
+          f"{ch.get('daily_video_count', 1)} video(s)/day, {'on' if ch.get('enabled') else 'paused'}")
     return {"ok": True}
 
 
@@ -1488,17 +1558,18 @@ class FbPageIn(BaseModel):
 @app.post("/api/channels/{cid}/fb-page")
 def set_channel_fb_page(cid: str, req: FbPageIn):
     """Set which Facebook Page this channel posts to."""
-    ch = S.channels.get(cid)
+    ch = get_channel(cid)
     if not ch:
         return {"ok": False, "error": "Channel not found"}
-    ch["fb_page_id"] = req.fb_page_id
     chs = load_channels()
     for c in chs:
         if c["id"] == cid:
             c["fb_page_id"] = req.fb_page_id
+            c["post_to_facebook"] = bool(req.fb_page_id)
             break
     save_channels(chs)
-    return {"ok": True}
+    S.log(f"Facebook Page selection saved for channel '{ch.get('name', cid)}': {req.fb_page_id or 'cleared'}")
+    return {"ok": True, "fb_page_id": req.fb_page_id, "post_to_facebook": bool(req.fb_page_id)}
 
 
 @app.post("/api/channels/{cid}/client-secret")
@@ -2206,6 +2277,11 @@ def duplicate_channel(cid: str):
         "image_provider": ch.get("image_provider", ""),
         "length": ch.get("length", "long"),
         "daily_video_count": ch.get("daily_video_count", 1),
+        "clip_duration": ch.get("clip_duration", 60),
+        "clip_uploads_per_day": ch.get("clip_uploads_per_day", 5),
+        "clip_sources": [dict(source) for source in ch.get("clip_sources", [])],
+        "fb_page_id": ch.get("fb_page_id", ""),
+        "post_to_facebook": ch.get("post_to_facebook", False),
         "type": ch.get("type", "shorts"),  # preserve channel type
         "scenes": ch.get("scenes", 12),
         "voice": ch.get("voice", ""),
@@ -2248,6 +2324,8 @@ def generate(g: GenerateIn = GenerateIn()):
     if not get_channel(cid):
         return {"ok": False, "error": "unknown channel"}
     ch = get_channel(cid)
+    if ch.get("type") == "clipping":
+        return {"ok": False, "error": "Use the Clipping Story page to queue clipping jobs."}
     today_str = datetime.now().strftime('%Y-%m-%d')
     daily = max(1, ch.get("daily_video_count", 1))
     uploads = load_json(UPLOADS_FILE, {})
@@ -2753,12 +2831,15 @@ app.mount("/static", StaticFiles(directory=str(STATIC), html=False), name="stati
 @app.on_event("startup")
 def _start():
     migrate()
+    recover_interrupted_clip_jobs()
     # Restore persisted queue from disk
     saved = load_queue()
     if saved:
-        # Only restore channels that still exist and are enabled
-        existing = {ch["id"] for ch in load_channels() if ch.get("enabled")}
+        # Restore only regular video channels; clipping has its own persistent queue.
+        existing = {ch["id"] for ch in load_channels()
+                    if ch.get("enabled") and ch.get("type") != "clipping"}
         S.queue = [(cid, trig) for cid, trig in saved if cid in existing]
+        save_queue()
         S.log(f"restored {len(S.queue)} items from saved queue")
     # Reset stale schedule entries so generation starts immediately on fresh boot
     nr = next_runs()
@@ -2776,9 +2857,14 @@ def _start():
     if changed:
         save_json(SCHEDULE_FILE, nr)
         S.log("reset stale schedule entries — generation will start immediately")
+    restore_clip_queue()
+    migrate_legacy_clip_uploads()
     threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
     threading.Thread(target=batch_worker_loop, daemon=True).start()
+    threading.Thread(target=clip_worker_loop, daemon=True).start()
+    threading.Thread(target=clip_auto_scheduler_loop, daemon=True).start()
+    threading.Thread(target=clip_upload_scheduler_loop, daemon=True).start()
     S.log("studio backend started" + (" (login required)" if AUTH_HASH else " — open http://localhost:8000"))
 
 
@@ -2787,62 +2873,601 @@ def _start():
 # ---------------------------------------------------------------------------
 
 CLIP_JOBS_FILE = ROOT / "clip_jobs.json"
+CLIP_JOBS_LOCK = threading.Lock()
+CLIP_QUEUE_FILE = ROOT / "clip_queue.json"
+CLIP_QUEUE_LOCK = threading.Lock()
+CLIP_RETRY_LOCK = threading.Lock()
+CLIP_LOG_FILE = ROOT / "clip_logs.json"
+CLIP_LOG_LOCK = threading.Lock()
+CLIP_PENDING_FILE = ROOT / "clip_pending_uploads.json"
+CLIP_PENDING_LOCK = threading.Lock()
+CLIP_COOKIES_FILE = ROOT / "youtube_cookies.txt"
+MAX_CLIP_COOKIES_SIZE = 2 * 1024 * 1024
+CLIP_SOURCE_DIR = ROOT / "clip_source_files"
+CLIP_SOURCE_UPLOADS_DIR = ROOT / "clip_source_uploads"
+CLIP_SOURCE_UPLOAD_LOCK = threading.Lock()
+CLIP_SOURCE_CHUNK_SIZE = 512 * 1024
+MAX_CLIP_SOURCE_SIZE = 2 * 1024 * 1024 * 1024
+MAX_CLIP_SOURCE_STORAGE = 20 * 1024 * 1024 * 1024
+CLIP_SOURCE_EXTENSIONS = {".mp4", ".m4v", ".mov", ".mkv", ".webm", ".avi", ".mpeg", ".mpg"}
+
+
+def _clip_source_path(source_file_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", str(source_file_id or "")):
+        return None
+    metadata = load_json(CLIP_SOURCE_DIR / f"{source_file_id}.json", {})
+    extension = str(metadata.get("extension") or "").lower()
+    if extension not in CLIP_SOURCE_EXTENSIONS:
+        return None
+    source_path = CLIP_SOURCE_DIR / f"{source_file_id}{extension}"
+    return source_path if source_path.is_file() else None
+
+
+def _clip_source_reference(source):
+    file_id = str(source.get("source_file_id") or "")
+    if file_id and _clip_source_path(file_id):
+        return f"uploaded://{file_id}"
+    return str(source.get("url") or "").strip()
+
+
+def _clip_source_label(source):
+    if source.get("source_file_id"):
+        metadata = load_json(CLIP_SOURCE_DIR / f"{source['source_file_id']}.json", {})
+        return str(source.get("source_file_name") or metadata.get("filename") or "Uploaded video")
+    return str(source.get("url") or "")
+
+
+def _clip_source_storage_usage():
+    total = sum(path.stat().st_size for path in CLIP_SOURCE_DIR.glob("*") if path.is_file())
+    for manifest_path in CLIP_SOURCE_UPLOADS_DIR.glob("*/manifest.json"):
+        if time.time() - manifest_path.stat().st_mtime > 24 * 60 * 60:
+            shutil.rmtree(manifest_path.parent, ignore_errors=True)
+            continue
+        total += int(load_json(manifest_path, {}).get("size", 0) or 0)
+    return total
+
+
+def _save_uploaded_clip_source(channel_id, source_id, file_id, filename, num_clips):
+    channels = load_channels()
+    channel = next((item for item in channels if item.get("id") == channel_id), None)
+    if not channel or channel.get("type") != "clipping":
+        return False
+    sources = normalize_clip_sources(channel.get("clip_sources", []))
+    source = next((item for item in sources if item.get("id") == source_id), None)
+    if source is None:
+        source = {"id": source_id, "queued_key": ""}
+        sources.append(source)
+    source.update({
+        "url": "",
+        "source_file_id": file_id,
+        "source_file_name": filename,
+        "num_clips": max(1, min(20, int(num_clips))),
+    })
+    channel["clip_sources"] = normalize_clip_sources(sources)
+    save_channels(channels)
+    return True
 
 
 def load_clip_jobs():
-    return load_json(CLIP_JOBS_FILE, {})
+    with CLIP_JOBS_LOCK:
+        return load_json(CLIP_JOBS_FILE, {})
 
 
 def save_clip_jobs(jobs):
-    save_json(CLIP_JOBS_FILE, jobs)
+    with CLIP_JOBS_LOCK:
+        save_json(CLIP_JOBS_FILE, jobs)
+
+
+def load_clip_queue():
+    with CLIP_QUEUE_LOCK:
+        return load_json(CLIP_QUEUE_FILE, [])
+
+
+def save_clip_queue(queue):
+    with CLIP_QUEUE_LOCK:
+        save_json(CLIP_QUEUE_FILE, queue)
+
+
+def _enqueue_clip_job_id(job_id):
+    with CLIP_QUEUE_LOCK:
+        queue = load_json(CLIP_QUEUE_FILE, [])
+        if job_id not in queue:
+            queue.append(job_id)
+            save_json(CLIP_QUEUE_FILE, queue)
+
+
+def load_clip_pending_uploads():
+    with CLIP_PENDING_LOCK:
+        return load_json(CLIP_PENDING_FILE, {})
+
+
+def save_clip_pending_uploads(pending):
+    with CLIP_PENDING_LOCK:
+        save_json(CLIP_PENDING_FILE, pending)
+
+
+def _update_clip_jobs(update):
+    """Apply one read-modify-write operation to the persisted clipping jobs."""
+    with CLIP_JOBS_LOCK:
+        jobs = load_json(CLIP_JOBS_FILE, {})
+        if update(jobs):
+            save_json(CLIP_JOBS_FILE, jobs)
+        return jobs
+
+
+def _persist_clip_job(job_id, job_data):
+    snapshot = dict(job_data)
+
+    def update(jobs):
+        jobs[job_id] = snapshot
+        return True
+
+    _update_clip_jobs(update)
+
+
+def recover_interrupted_clip_jobs():
+    """Mark jobs left active by a process restart so they don't appear stuck forever."""
+    interrupted = []
+
+    def update(jobs):
+        now = time.time()
+        for job in jobs.values():
+            if job.get("status") not in ("queued", "done", "error"):
+                job["status"] = "error"
+                job["message"] = "Interrupted by server restart. Start this clipping job again."
+                job["progress_stage"] = "error"
+                job["updated_at"] = now
+                job["completed_at"] = now
+                interrupted.append(job.get("id", "unknown"))
+        return bool(interrupted)
+
+    _update_clip_jobs(update)
+    if interrupted:
+        _clip_log(f"Marked {len(interrupted)} interrupted clipping job(s) after restart")
+
+
+def restore_clip_queue():
+    jobs = load_clip_jobs()
+    queued = sorted(
+        (job for job in jobs.values() if job.get("status") == "queued"),
+        key=lambda job: job.get("created_at", 0),
+    )
+    save_clip_queue([job["id"] for job in queued if job.get("id")])
+    if queued:
+        _clip_log(f"Restored {len(queued)} queued clipping job(s) after restart")
+
+
+def migrate_legacy_clip_uploads():
+    """Move legacy clip-upload records out of the Shorts/Long Video upload queue."""
+    legacy = load_pending_uploads()
+    clip_pending = load_clip_pending_uploads()
+    moved = False
+    for key, info in list(legacy.items()):
+        if info.get("is_clip") or info.get("clip_path"):
+            clip_pending.setdefault(key, info)
+            del legacy[key]
+            moved = True
+    if moved:
+        save_clip_pending_uploads(clip_pending)
+        save_pending_uploads(legacy)
+        _clip_log("Migrated legacy clipping uploads into the separate clipping upload queue")
 
 
 class ClipJobIn(BaseModel):
     urls: list[str] = []       # multiple video URLs
     url: str = ""              # single URL (legacy)
+    source_file_id: str = ""   # previously uploaded local source
     num_clips: int = 5
     clip_duration: int = 60
     language: str = ""
     channel_id: str = ""       # target channel for upload
+    source_id: str = ""
     upload_mode: str = "schedule"  # "save", "now", or "schedule"
+
+
+class ClipSourceUploadIn(BaseModel):
+    channel_id: str
+    source_id: str
+    filename: str
+    size: int
+
+
+def _clip_upload_manifest(upload_id):
+    if not re.fullmatch(r"[a-f0-9]{32}", str(upload_id or "")):
+        return None, None
+    upload_dir = CLIP_SOURCE_UPLOADS_DIR / upload_id
+    manifest_path = upload_dir / "manifest.json"
+    manifest = load_json(manifest_path, {})
+    return (upload_dir, manifest) if manifest else (None, None)
+
+
+@app.post("/api/clipping/source-upload/start")
+def start_clip_source_upload(upload: ClipSourceUploadIn):
+    channel = get_channel(upload.channel_id)
+    if not channel or channel.get("type") != "clipping":
+        return {"ok": False, "error": "select a valid clipping channel"}
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", upload.source_id or ""):
+        return {"ok": False, "error": "invalid clipping source id"}
+    filename = (upload.filename or "").replace("\\", "/").rsplit("/", 1)[-1].strip()
+    extension = Path(filename).suffix.lower()
+    if not filename or extension not in CLIP_SOURCE_EXTENSIONS:
+        return {"ok": False, "error": "upload a supported video file (MP4, MOV, MKV, WebM, AVI, or MPEG)"}
+    if upload.size < 1 or upload.size > MAX_CLIP_SOURCE_SIZE:
+        return {"ok": False, "error": "video file must be between 1 byte and 2 GB"}
+    with CLIP_SOURCE_UPLOAD_LOCK:
+        if _clip_source_storage_usage() + upload.size > MAX_CLIP_SOURCE_STORAGE:
+            return {"ok": False, "error": "Clipping source storage is full (20 GB maximum); remove unused uploaded sources first."}
+        upload_id = uuid.uuid4().hex
+        chunk_count = math.ceil(upload.size / CLIP_SOURCE_CHUNK_SIZE)
+        CLIP_SOURCE_UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
+        CLIP_SOURCE_UPLOADS_DIR.chmod(0o700)
+        upload_dir = CLIP_SOURCE_UPLOADS_DIR / upload_id
+        upload_dir.mkdir(mode=0o700)
+        manifest = {
+            "upload_id": upload_id,
+            "filename": filename[:200],
+            "extension": extension,
+            "size": upload.size,
+            "chunk_size": CLIP_SOURCE_CHUNK_SIZE,
+            "chunk_count": chunk_count,
+            "channel_id": upload.channel_id,
+            "source_id": upload.source_id,
+        }
+        save_json(upload_dir / "manifest.json", manifest)
+        (upload_dir / "manifest.json").chmod(0o600)
+    return {
+        "ok": True,
+        "upload_id": upload_id,
+        "chunk_size": CLIP_SOURCE_CHUNK_SIZE,
+        "chunk_count": chunk_count,
+    }
+
+
+@app.post("/api/clipping/source-upload/{upload_id}/chunk/{chunk_index}")
+async def upload_clip_source_chunk(upload_id: str, chunk_index: int, file: UploadFile = File(...)):
+    upload_dir, manifest = _clip_upload_manifest(upload_id)
+    if not manifest:
+        return {"ok": False, "error": "upload session expired or not found; start the upload again"}
+    if chunk_index < 0 or chunk_index >= manifest["chunk_count"]:
+        return {"ok": False, "error": "invalid upload chunk number"}
+    expected_size = min(
+        manifest["chunk_size"],
+        manifest["size"] - chunk_index * manifest["chunk_size"],
+    )
+    content = await file.read(expected_size + 1)
+    await file.close()
+    if len(content) != expected_size:
+        return {"ok": False, "error": "upload chunk size did not match; retry this upload"}
+
+    part_path = upload_dir / f"{chunk_index:08d}.part"
+    temp_path = upload_dir / f"{chunk_index:08d}.part.tmp"
+    temp_path.write_bytes(content)
+    temp_path.chmod(0o600)
+    temp_path.replace(part_path)
+    (upload_dir / "manifest.json").touch()
+    return {"ok": True, "chunk_index": chunk_index}
+
+
+@app.post("/api/clipping/source-upload/{upload_id}/complete")
+def complete_clip_source_upload(upload_id: str):
+    upload_dir, manifest = _clip_upload_manifest(upload_id)
+    if not manifest:
+        source_path = _clip_source_path(upload_id)
+        if source_path:
+            metadata = load_json(CLIP_SOURCE_DIR / f"{upload_id}.json", {})
+            return {"ok": True, "source_file_id": upload_id,
+                    "filename": metadata.get("filename", source_path.name)}
+        return {"ok": False, "error": "upload session expired or not found; start the upload again"}
+
+    parts = [upload_dir / f"{index:08d}.part" for index in range(manifest["chunk_count"])]
+    if any(not part.is_file() for part in parts):
+        return {"ok": False, "error": "some upload chunks are missing; retry the upload"}
+
+    CLIP_SOURCE_DIR.mkdir(parents=True, exist_ok=True)
+    CLIP_SOURCE_DIR.chmod(0o700)
+    source_path = CLIP_SOURCE_DIR / f"{upload_id}{manifest['extension']}"
+    temp_path = source_path.with_name(source_path.name + ".tmp")
+    written = 0
+    try:
+        with temp_path.open("wb") as destination:
+            for part in parts:
+                with part.open("rb") as chunk:
+                    shutil.copyfileobj(chunk, destination, length=1024 * 1024)
+                written += part.stat().st_size
+        if written != manifest["size"]:
+            raise OSError("uploaded file size did not match the declared size")
+        temp_path.chmod(0o600)
+        temp_path.replace(source_path)
+        metadata_path = CLIP_SOURCE_DIR / f"{upload_id}.json"
+        save_json(metadata_path, {
+            "source_file_id": upload_id,
+            "filename": manifest["filename"],
+            "extension": manifest["extension"],
+            "size": written,
+            "uploaded_at": time.time(),
+        })
+        metadata_path.chmod(0o600)
+    except OSError as error:
+        temp_path.unlink(missing_ok=True)
+        return {"ok": False, "error": f"could not assemble uploaded video: {error}"}
+    finally:
+        shutil.rmtree(upload_dir, ignore_errors=True)
+
+    S.log(f"Clipping source file uploaded: {manifest['filename']}")
+    return {"ok": True, "source_file_id": upload_id, "filename": manifest["filename"]}
+
+
+@app.delete("/api/clipping/source-upload/{upload_id}")
+def cancel_clip_source_upload(upload_id: str):
+    upload_dir, manifest = _clip_upload_manifest(upload_id)
+    if not manifest:
+        return {"ok": False, "error": "upload session expired or not found"}
+    shutil.rmtree(upload_dir, ignore_errors=True)
+    return {"ok": True, "message": "Incomplete upload removed."}
+
+
+@app.delete("/api/clipping/sources/{source_file_id}")
+def delete_clipping_source(source_file_id: str):
+    source_path = _clip_source_path(source_file_id)
+    if not source_path:
+        return {"ok": False, "error": "uploaded source file not found"}
+    active_statuses = {
+        "queued", "starting", "downloading", "downloaded", "transcribing",
+        "transcribed", "analyzing", "analyzed", "clipping",
+    }
+    source_ref = f"uploaded://{source_file_id}"
+    if any(source_ref in job.get("urls", []) and job.get("status") in active_statuses
+           for job in load_clip_jobs().values()):
+        return {"ok": False, "error": "this source is currently queued or being clipped; remove it after the job finishes"}
+
+    channels = load_channels()
+    changed = False
+    for channel in channels:
+        sources = normalize_clip_sources(channel.get("clip_sources", []))
+        channel_changed = False
+        for source in sources:
+            if source.get("source_file_id") == source_file_id:
+                source["source_file_id"] = ""
+                source["source_file_name"] = ""
+                changed = True
+                channel_changed = True
+        if channel_changed:
+            channel["clip_sources"] = sources
+    if changed:
+        save_channels(channels)
+    source_path.unlink(missing_ok=True)
+    (CLIP_SOURCE_DIR / f"{source_file_id}.json").unlink(missing_ok=True)
+    S.log(f"Clipping source file removed: {source_path.name}")
+    return {"ok": True, "message": "Uploaded source removed."}
+
+
+def _clip_log(message):
+    with CLIP_LOG_LOCK:
+        logs = load_json(CLIP_LOG_FILE, [])
+        if not isinstance(logs, list):
+            logs = []
+        logs.append({"time": time.time(), "message": str(message)[:1200]})
+        save_json(CLIP_LOG_FILE, logs[-500:])
+    sys.stderr.write(f"{message}\n")
+    sys.stderr.flush()
+
+
+def _clip_source_key(channel_id, source):
+    source_text = "\0".join((channel_id, str(source.get("id", "")),
+                              str(source.get("url", "")),
+                              str(source.get("source_file_id", "")),
+                              str(source.get("num_clips", 5)),
+                              str(source.get("clip_duration", 60))))
+    return hashlib.sha256(source_text.encode("utf-8")).hexdigest()
+
+
+def _create_clip_job(urls, num_clips, clip_duration, language, channel_id,
+                     upload_mode="schedule", source_id="", auto_source_key="", source_labels=None):
+    job_id = uuid.uuid4().hex[:8]
+    now = time.time()
+    job_data = {
+        "id": job_id,
+        "urls": urls,
+        "url": urls[0] if len(urls) == 1 else "",
+        "source_labels": source_labels or list(urls),
+        "num_clips": num_clips,
+        "clip_duration": clip_duration,
+        "language": language,
+        "channel_id": channel_id,
+        "source_id": source_id,
+        "auto_source_key": auto_source_key,
+        "upload_mode": upload_mode,
+        "status": "queued",
+        "message": "Waiting in the clipping queue",
+        "progress_percent": 0,
+        "progress_stage": "queued",
+        "video_index": 1,
+        "video_count": len(urls),
+        "clip_current": None,
+        "clip_total": None,
+        "errors": [],
+        "clips": [],
+        "created_at": now,
+        "updated_at": now,
+    }
+    _persist_clip_job(job_id, job_data)
+    _enqueue_clip_job_id(job_id)
+    _clip_log(f"[clipping {job_id}] Added to separate clipping queue ({len(urls)} source video(s))")
+    return job_data
+
+
+def _dequeue_clip_job():
+    with CLIP_QUEUE_LOCK:
+        queue = load_json(CLIP_QUEUE_FILE, [])
+        jobs = load_clip_jobs()
+        while queue:
+            job_id = queue.pop(0)
+            job = jobs.get(job_id)
+            if job and job.get("status") == "queued":
+                save_json(CLIP_QUEUE_FILE, queue)
+                return job
+        save_json(CLIP_QUEUE_FILE, queue)
+    return None
+
+
+def clip_worker_loop():
+    """Process clipping jobs sequentially on their own persistent queue."""
+    while True:
+        try:
+            job = _dequeue_clip_job()
+            if not job:
+                time.sleep(2)
+                continue
+            job["status"] = "starting"
+            job["progress_stage"] = "starting"
+            job["message"] = "Starting clipping worker..."
+            job["updated_at"] = time.time()
+            _persist_clip_job(job["id"], job)
+            _clip_worker(
+                job["id"], job.get("urls", []), job.get("num_clips", 5),
+                job.get("clip_duration", 60), job.get("language", ""),
+                job.get("channel_id", ""), job, job.get("upload_mode", "schedule"),
+            )
+        except Exception as e:
+            _clip_log(f"[clipping] Queue worker error: {e}")
+            time.sleep(2)
+
+
+def clip_auto_scheduler_loop():
+    """Queue every saved, enabled clipping source once, without using the regular scheduler."""
+    while True:
+        try:
+            queue_saved_clip_sources_once()
+        except Exception as e:
+            _clip_log(f"[clipping] Auto-scheduler error: {e}")
+        time.sleep(15)
+
+
+def queue_saved_clip_sources_once():
+    jobs = load_clip_jobs()
+    known_sources = {job.get("auto_source_key") for job in jobs.values()
+                     if job.get("auto_source_key")}
+    queued = 0
+    channels = load_channels()
+    for channel in channels:
+        if channel.get("type") != "clipping" or not channel.get("enabled"):
+            continue
+        clip_duration = int(channel.get("clip_duration", 60) or 60)
+        sources = normalize_clip_sources(channel.get("clip_sources", []))
+        for source in sources:
+            source_ref = _clip_source_reference(source)
+            if not source_ref:
+                continue
+            source_key = _clip_source_key(channel["id"], {
+                **source, "clip_duration": clip_duration,
+            })
+            if source_key in known_sources or source.get("queued_key") == source_key:
+                continue
+            job = _create_clip_job(
+                [source_ref], source["num_clips"], clip_duration, "",
+                channel["id"], "schedule", source["id"], source_key,
+                [_clip_source_label(source)],
+            )
+            jobs[job["id"]] = job
+            known_sources.add(source_key)
+            source["queued_key"] = source_key
+            queued += 1
+        channel["clip_sources"] = sources
+    if queued:
+        save_channels(channels)
+    return queued
 
 
 def _clip_worker(job_id, urls, num_clips, clip_duration, language, channel_id, job_data, upload_mode="schedule"):
     """Background worker for clipping jobs — processes multiple URLs."""
     try:
-        def progress(status, msg):
+        stage_progress = {
+            "starting": 0,
+            "downloading": 5,
+            "downloaded": 20,
+            "transcribing": 25,
+            "transcribed": 50,
+            "analyzing": 55,
+            "analyzed": 65,
+            "clipping": 65,
+            "done": 100,
+        }
+
+        def progress(status, msg, video_index=0, clip_current=None, clip_total=None,
+                     stage_percent=None):
+            stage_pct = stage_progress.get(status, 0)
+            if status == "downloading" and stage_percent is not None:
+                stage_pct = 5 + 15 * max(0, min(100, stage_percent)) / 100
+            elif status == "clipping" and clip_current and clip_total:
+                stage_pct = 65 + 30 * clip_current / clip_total
+            overall_pct = round(((video_index + stage_pct / 100) / max(1, len(urls))) * 100)
             with S.lock:
                 job_data["status"] = status
                 job_data["message"] = msg
                 job_data["updated_at"] = time.time()
-            save_clip_jobs(load_clip_jobs())
-            S.log(f"[clipping {job_id}] {msg}")
+                job_data["progress_percent"] = overall_pct
+                job_data["progress_stage"] = status
+                job_data["video_index"] = video_index + 1
+                job_data["video_count"] = len(urls)
+                job_data["clip_current"] = clip_current
+                job_data["clip_total"] = clip_total
+            _persist_clip_job(job_id, job_data)
+            _clip_log(f"[clipping {job_id}] {msg}")
 
         from clipping_pipeline import process_video
         from pipeline import llm_json as pipeline_llm_json
-        from config import load_config
 
         cfg = load_config()
         output_dir = str(ROOT / "output")
         all_clips = []
+        source_errors = []
 
-        # Process each URL separately
-        for idx, url in enumerate(urls):
-            progress("downloading", f"[{idx+1}/{len(urls)}] Downloading video...")
+        # Process each URL or uploaded file separately.
+        source_labels = job_data.get("source_labels", [])
+        for idx, source_ref in enumerate(urls):
+            source_label = source_labels[idx] if idx < len(source_labels) else source_ref
+            source_input = source_ref
+            if source_ref.startswith("uploaded://"):
+                source_path = _clip_source_path(source_ref.removeprefix("uploaded://"))
+                if not source_path:
+                    source_errors.append({
+                        "video_index": idx + 1,
+                        "url": source_label,
+                        "message": "Uploaded source file is missing; upload it again.",
+                    })
+                    progress("error", f"Uploaded source missing: {source_label}", idx)
+                    continue
+                source_input = str(source_path)
+                progress("downloading", f"[{idx+1}/{len(urls)}] Preparing uploaded file: {source_label}", idx)
+            else:
+                progress("downloading", f"[{idx+1}/{len(urls)}] Downloading video...", idx)
+
+            def video_progress(status, msg, clip_current=None, clip_total=None,
+                               stage_percent=None):
+                progress(status, f"[{idx+1}/{len(urls)}] {msg}", idx,
+                         clip_current, clip_total, stage_percent)
+
             try:
                 clips = process_video(
-                    url, output_dir, num_clips, clip_duration,
+                    source_input, output_dir, num_clips, clip_duration,
                     language or None,
                     llm_json=lambda prompt, check=None: pipeline_llm_json(cfg, prompt, check=check),
-                    progress_cb=progress,
+                    progress_cb=video_progress,
+                    cookies_file=str(CLIP_COOKIES_FILE) if CLIP_COOKIES_FILE.is_file() else None,
                 )
                 for c in clips:
-                    c["source_url"] = url
+                    c["source_url"] = source_label
                     c["video_index"] = idx
                 all_clips.extend(clips)
             except Exception as e:
-                S.log(f"[clipping {job_id}] Video {idx+1} failed: {e}")
-                progress("error", f"Video {idx+1} failed: {e}")
+                error_message = str(e)[:800]
+                source_errors.append({
+                    "video_index": idx + 1,
+                    "url": source_label,
+                    "message": error_message,
+                })
+                _clip_log(f"[clipping {job_id}] Video {idx+1} failed: {error_message}")
+                progress("error", f"Video {idx+1} failed: {error_message}", idx)
 
         # Save all clips info
         clip_info = []
@@ -2863,125 +3488,216 @@ def _clip_worker(job_id, urls, num_clips, clip_duration, language, channel_id, j
 
         with S.lock:
             job_data["status"] = "done" if clip_info else "error"
-            job_data["message"] = f"Created {len(clip_info)} clips from {len(urls)} videos"
+            if clip_info:
+                job_data["message"] = f"Created {len(clip_info)} clips from {len(urls)} video(s)"
+                if source_errors:
+                    job_data["message"] += f"; {len(source_errors)} source failure(s): {source_errors[0]['message']}"
+            else:
+                details = "; ".join(error["message"] for error in source_errors)
+                job_data["message"] = f"No clips created. {details or 'No usable source video was returned.'}"
             job_data["clips"] = clip_info
+            job_data["errors"] = source_errors
+            job_data["progress_percent"] = 100 if clip_info else job_data.get("progress_percent", 0)
+            job_data["progress_stage"] = "done" if clip_info else "error"
+            job_data["clip_current"] = None
+            job_data["clip_total"] = None
             job_data["completed_at"] = time.time()
 
-        save_clip_jobs(load_clip_jobs())
-        S.log(f"[clipping {job_id}] Done: {len(clip_info)} clips from {len(urls)} videos")
+        _persist_clip_job(job_id, job_data)
+        _clip_log(f"[clipping {job_id}] Done: {len(clip_info)} clips from {len(urls)} videos")
 
         # Schedule or upload clips based on upload_mode
         if channel_id and clip_info:
-            ch = get_channel(channel_id)
-            if ch and is_connected(ch):
-                daily_count = ch.get("daily_video_count", 5)
-                today_done = _get_today_count(channel_id)
-                remaining = max(0, daily_count - today_done)
-
-                if upload_mode == "save":
-                    S.log(f"[clipping {job_id}] Save only — {len(clip_info)} clips saved locally")
-                elif upload_mode == "now":
-                    # Upload immediately
-                    _upload_clips_now(channel_id, clip_info)
-                elif upload_mode == "schedule":
-                    if remaining > 0:
-                        # Spread clips evenly across remaining daily slots
-                        _schedule_clip_uploads(channel_id, clip_info, remaining)
-                    else:
-                        S.log(f"[clipping {job_id}] Daily quota reached ({today_done}/{daily_count}), scheduling for tomorrow")
-                        _schedule_clip_uploads(channel_id, clip_info, len(clip_info), start_tomorrow=True)
+            if upload_mode == "save":
+                _clip_log(f"[clipping {job_id}] Save only — {len(clip_info)} clips saved locally")
+            elif upload_mode == "now":
+                _upload_clips_now(channel_id, clip_info)
+            elif upload_mode == "schedule":
+                try:
+                    _schedule_clip_uploads(channel_id, clip_info, job_id=job_id)
+                    _persist_clip_job(job_id, job_data)
+                except Exception as e:
+                    job_data["upload_schedule_error"] = str(e)[:500]
+                    job_data["message"] += f"; scheduling failed: {str(e)[:300]}"
+                    _persist_clip_job(job_id, job_data)
+                    _clip_log(f"[clipping {job_id}] Upload scheduling failed: {e}")
 
     except Exception as e:
         with S.lock:
             job_data["status"] = "error"
             job_data["message"] = str(e)[:500]
-        save_clip_jobs(load_clip_jobs())
-        S.log(f"[clipping {job_id}] Error: {e}")
+            job_data["progress_stage"] = "error"
+            job_data["updated_at"] = time.time()
+            job_data["completed_at"] = time.time()
+        _persist_clip_job(job_id, job_data)
+        _clip_log(f"[clipping {job_id}] Error: {e}")
 
 
-def _schedule_clip_uploads(channel_id, clip_info, count, start_tomorrow=False):
-    """Schedule clip uploads spread evenly across the day."""
+def _get_clip_uploaded_count(channel_id, day):
+    count = 0
+    for job in load_clip_jobs().values():
+        if job.get("channel_id") != channel_id:
+            continue
+        for clip in job.get("clips", []):
+            uploaded_at = clip.get("upload_time")
+            if uploaded_at and datetime.fromtimestamp(uploaded_at).date() == day:
+                count += 1
+    return count
+
+
+def _schedule_clip_uploads(channel_id, clip_info, count=None, start_tomorrow=False, job_id=""):
+    """Put ready clips into the independent clipping upload queue, quota-spaced by day."""
     ch = get_channel(channel_id)
     if not ch:
-        return
-
+        raise RuntimeError("clipping channel no longer exists")
+    quota = max(1, int(ch.get("clip_uploads_per_day", ch.get("daily_video_count", 5))))
     now = time.time()
-    today_start = datetime.now().replace(hour=6, minute=0, second=0, microsecond=0)
+    day = datetime.now().date()
     if start_tomorrow:
-        tomorrow = today_start + __import__("datetime").timedelta(days=1)
-        today_start = tomorrow
+        from datetime import timedelta
+        day += timedelta(days=1)
+    pending = load_clip_pending_uploads()
+    interval = 17 * 60 * 60 / quota
 
-    today_end = today_start.replace(hour=23, minute=0)
-    total_seconds = (today_end - today_start).total_seconds()
+    for index, clip in enumerate(clip_info):
+        while True:
+            day_start = datetime.combine(day, datetime.min.time()).replace(hour=6)
+            day_end = day_start.replace(hour=23)
+            if now >= day_end.timestamp():
+                from datetime import timedelta
+                day += timedelta(days=1)
+                continue
+            same_day_uploads = [info.get("upload_at", 0) for info in pending.values()
+                                if info.get("channel_id") == channel_id
+                                and info.get("upload_at")
+                                and datetime.fromtimestamp(info["upload_at"]).date() == day]
+            pending_today = len(same_day_uploads)
+            used = _get_clip_uploaded_count(channel_id, day) + pending_today
+            if used >= quota:
+                from datetime import timedelta
+                day += timedelta(days=1)
+                continue
+            elapsed = max(0, now - day_start.timestamp())
+            first_future_slot = max(_get_clip_uploaded_count(channel_id, day), math.ceil(elapsed / interval))
+            occupied_slots = {
+                round((upload_at - day_start.timestamp()) / interval)
+                for upload_at in same_day_uploads
+            }
+            slot = next((candidate for candidate in range(first_future_slot, quota)
+                         if candidate not in occupied_slots), None)
+            if slot is None:
+                from datetime import timedelta
+                day += timedelta(days=1)
+                continue
+            upload_at = max(now + 30, day_start.timestamp() + slot * interval)
+            break
 
-    # Calculate interval between uploads
-    interval = total_seconds / max(count, 1)
-
-    pending = load_pending_uploads()
-    for i, ci in enumerate(clip_info[:count]):
-        upload_at = today_start.timestamp() + (i * interval)
-        # Create a unique folder name for this clip
-        clip_folder = f"clip_{channel_id}_{int(ci['created_at'])}_{i}"
-        pending[clip_folder] = {
+        key = f"{job_id or 'clip'}:{index}:{uuid.uuid4().hex[:8]}"
+        pending[key] = {
             "channel_id": channel_id,
             "upload_at": upload_at,
-            "created_at": ci["created_at"],
-            "clip_path": ci["path"],
-            "clip_title": ci["title"],
-            "source_url": ci.get("source_url", ""),
-            "is_clip": True,
+            "created_at": clip.get("created_at", now),
+            "clip_path": clip["path"],
+            "clip_title": clip.get("title", "Clip"),
+            "source_url": clip.get("source_url", ""),
+            "job_id": job_id,
         }
-        ci["scheduled_time"] = upload_at
+        clip["scheduled_time"] = upload_at
 
-    save_pending_uploads(pending)
-    S.log(f"[clipping] Scheduled {min(count, len(clip_info))} clips for upload")
+    save_clip_pending_uploads(pending)
+    _clip_log(f"[clipping] Added {len(clip_info)} clip(s) to the separate scheduled-upload queue")
+
+
+def clip_upload_scheduler_loop():
+    """Upload due clips from their own persisted queue, independently of Shorts/Long Video."""
+    while True:
+        try:
+            now = time.time()
+            pending = load_clip_pending_uploads()
+            changed = False
+            for key, info in list(pending.items()):
+                if info.get("upload_at", 0) > now or info.get("retry_after", 0) > now:
+                    continue
+                channel_id = info.get("channel_id", "")
+                channel = get_channel(channel_id)
+                if not channel or channel.get("type") != "clipping":
+                    info["last_error"] = "Clipping channel is missing or has the wrong type"
+                    info["retry_after"] = now + 300
+                    changed = True
+                    continue
+                if not channel.get("enabled"):
+                    continue
+                try:
+                    _upload_single_clip(channel_id, {
+                        "path": info["clip_path"], "title": info.get("clip_title", "Clip"),
+                        "source_url": info.get("source_url", ""),
+                    })
+                    del pending[key]
+                    changed = True
+                except Exception as e:
+                    info["last_error"] = str(e)[:500]
+                    info["retry_after"] = now + 300
+                    changed = True
+                    _clip_log(f"[clipping] Scheduled upload failed for {key}: {e}")
+            if changed:
+                save_clip_pending_uploads(pending)
+        except Exception as e:
+            _clip_log(f"[clipping] Upload scheduler error: {e}")
+        time.sleep(20)
 
 
 def _upload_clips_now(channel_id, clip_info):
     """Upload clips immediately to the channel."""
-    ch = get_channel(channel_id)
-    if not ch or not is_connected(ch):
-        return
-
     for ci in clip_info:
         try:
             _upload_single_clip(channel_id, ci)
         except Exception as e:
-            S.log(f"[clipping] Upload failed: {e}")
+            _clip_log(f"[clipping] Upload failed: {e}")
 
 
 def _upload_single_clip(channel_id, ci):
     """Upload a single clip to YouTube and social media."""
     ch = get_channel(channel_id)
-    if not ch or not is_connected(ch):
-        return
+    if not ch:
+        raise RuntimeError("clipping channel not found")
+    if ch.get("type") != "clipping":
+        raise RuntimeError("target channel is not a clipping channel")
+    if not is_connected(ch):
+        raise RuntimeError("YouTube is not connected for this clipping channel")
     yt = get_youtube(ch)
     if not yt:
-        return
+        raise RuntimeError("could not create YouTube client for this clipping channel")
 
-    title = ci["title"][:100]
+    title = ci.get("title", "Clip")[:100]
     video_path = ci["path"]
+    if not Path(video_path).is_file():
+        raise RuntimeError("clipped video file is missing")
 
     # Upload to YouTube
     vid = yt.upload(video_path, title, title, "shorts", ch.get("privacy", "public"), ch.get("made_for_kids", False))
-    if vid:
-        ci["uploaded"] = True
-        ci["upload_time"] = time.time()
-        ci["youtube_url"] = f"https://youtu.be/{vid}"
-        S.log(f"[clipping] Uploaded clip: {title} → https://youtu.be/{vid}")
+    if not vid:
+        raise RuntimeError("YouTube did not return an upload ID")
+    ci["uploaded"] = True
+    ci["upload_time"] = time.time()
+    ci["youtube_url"] = f"https://youtu.be/{vid}"
+    _clip_log(f"[clipping] Uploaded clip: {title} → https://youtu.be/{vid}")
 
-        # Post to social media (Facebook, TikTok)
-        _post_clip_to_social(video_path, ch, ci)
+    # Post to social media (Facebook, TikTok)
+    _post_clip_to_social(video_path, ch, ci)
 
-        # Update clip jobs
-        jobs = load_clip_jobs()
-        for j in jobs.values():
-            for c in j.get("clips", []):
-                if c.get("path") == ci.get("path"):
-                    c["uploaded"] = True
-                    c["upload_time"] = ci.get("upload_time")
-                    c["youtube_url"] = ci.get("youtube_url")
-        save_clip_jobs(jobs)
+    def mark_uploaded(jobs):
+        updated = False
+        for job in jobs.values():
+            for clip in job.get("clips", []):
+                if clip.get("path") == ci.get("path"):
+                    clip["uploaded"] = True
+                    clip["upload_time"] = ci.get("upload_time")
+                    clip["youtube_url"] = ci.get("youtube_url")
+                    updated = True
+        return updated
+
+    _update_clip_jobs(mark_uploaded)
+    return vid
 
 
 def _post_clip_to_social(video_path, ch, ci):
@@ -2996,12 +3712,12 @@ def _post_clip_to_social(video_path, ch, ci):
         if fb and fb.get("connected") and fb.get("fb_page_id"):
             fb_page_id = fb["fb_page_id"]
             fb_page_token = fb.get("fb_page_token", "")
-    if ch.get("post_to_facebook") and fb_page_id:
+    if (ch.get("post_to_facebook") or fb_page_id) and fb_page_id:
         if not fb_page_token:
             sm = get_social_media_accounts()
             for acc in sm.get("facebook", []):
                 if acc.get("id") == fb_page_id:
-                    fb_page_token = acc.get("access_token", "")
+                    fb_page_token = acc.get("page_token") or acc.get("access_token", "")
                     break
             if not fb_page_token:
                 ig = ch.get("meta", {}).get("instagram")
@@ -3046,59 +3762,279 @@ def upload_clip_to_channel(channel_id, clip_info):
 
 @app.post("/api/clipping/start")
 def start_clipping(job: ClipJobIn):
-    """Start a new clipping job — supports multiple URLs."""
+    """Queue a clipping job on the independent clipping worker."""
     # Combine urls list and legacy url field
     urls = [u.strip() for u in job.urls if u.strip()]
     if job.url.strip():
         urls.append(job.url.strip())
+    source_labels = list(urls)
+    source_file_id = job.source_file_id.strip()
+    if source_file_id:
+        if urls:
+            return {"ok": False, "error": "provide either a video URL or an uploaded file, not both"}
+        source_path = _clip_source_path(source_file_id)
+        if not source_path:
+            return {"ok": False, "error": "uploaded source file not found; upload it again"}
+        if job.source_id and not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", job.source_id):
+            return {"ok": False, "error": "invalid clipping source id"}
+        metadata = load_json(CLIP_SOURCE_DIR / f"{source_file_id}.json", {})
+        urls = [f"uploaded://{source_file_id}"]
+        source_labels = [metadata.get("filename") or source_path.name]
     if not urls:
-        return {"ok": False, "error": "at least one video URL required"}
-
-    import uuid
-    job_id = str(uuid.uuid4())[:8]
-    jobs = load_clip_jobs()
-    jobs[job_id] = {
-        "id": job_id,
-        "urls": urls,
-        "url": urls[0] if len(urls) == 1 else "",  # legacy compat
-        "num_clips": job.num_clips,
+        return {"ok": False, "error": "add a video URL or upload a source video first"}
+    if job.num_clips < 1 or job.num_clips > 20:
+        return {"ok": False, "error": "clips per source must be between 1 and 20"}
+    if job.clip_duration < 5 or job.clip_duration > 600:
+        return {"ok": False, "error": "clip length must be between 5 and 600 seconds"}
+    if job.upload_mode not in ("save", "now", "schedule"):
+        return {"ok": False, "error": "unknown clipping upload mode"}
+    from urllib.parse import urlparse
+    if not source_file_id:
+        for url in urls:
+            parsed = urlparse(url)
+            if parsed.scheme not in ("http", "https") or not parsed.netloc:
+                return {"ok": False, "error": "video links must be complete http or https URLs"}
+    channel = get_channel(job.channel_id) if job.channel_id else None
+    if job.channel_id and (not channel or channel.get("type") != "clipping"):
+        return {"ok": False, "error": "select a valid clipping channel"}
+    source_key = _clip_source_key(job.channel_id, {
+        "id": job.source_id, "url": "" if source_file_id else urls[0],
+        "source_file_id": source_file_id, "num_clips": job.num_clips,
         "clip_duration": job.clip_duration,
-        "language": job.language,
-        "channel_id": job.channel_id,
-        "upload_mode": job.upload_mode,
-        "status": "starting",
-        "message": f"Processing {len(urls)} video(s)...",
-        "clips": [],
-        "created_at": time.time(),
-        "updated_at": time.time(),
-    }
-    save_clip_jobs(jobs)
-
-    t = threading.Thread(
-        target=_clip_worker,
-        args=(job_id, urls, job.num_clips, job.clip_duration, job.language, job.channel_id, jobs[job_id],
-              job.upload_mode),
-        daemon=True,
+    }) if job.channel_id and job.source_id and len(urls) == 1 else ""
+    if source_key:
+        active = next((saved for saved in load_clip_jobs().values()
+                       if saved.get("auto_source_key") == source_key
+                       and saved.get("status") in ("queued", "starting", "downloading", "downloaded",
+                                                    "transcribing", "transcribed", "analyzing", "analyzed", "clipping")), None)
+        if active:
+            return {"ok": True, "job_id": active["id"], "queued": True, "existing": True}
+    created = _create_clip_job(
+        urls, job.num_clips, job.clip_duration, job.language, job.channel_id,
+        job.upload_mode, job.source_id, source_key, source_labels,
     )
-    t.start()
+    if source_file_id and job.channel_id and job.source_id:
+        _save_uploaded_clip_source(
+            job.channel_id, job.source_id, source_file_id,
+            source_labels[0], job.num_clips,
+        )
+    return {"ok": True, "job_id": created["id"], "url_count": len(urls), "queued": True}
 
-    return {"ok": True, "job_id": job_id, "url_count": len(urls)}
+
+@app.get("/api/clipping/cookies")
+def clipping_cookies_status():
+    return {"configured": CLIP_COOKIES_FILE.is_file()}
+
+
+@app.post("/api/clipping/cookies")
+async def upload_clipping_cookies(file: UploadFile = File(...)):
+    """Store an authorized yt-dlp Netscape cookies file outside the static directory."""
+    filename = (file.filename or "").lower()
+    if not filename.endswith(".txt"):
+        return {"ok": False, "error": "Choose a .txt cookies file in Netscape format."}
+
+    content = await file.read(MAX_CLIP_COOKIES_SIZE + 1)
+    await file.close()
+    if len(content) > MAX_CLIP_COOKIES_SIZE:
+        return {"ok": False, "error": "The cookies file must be 2 MB or smaller."}
+
+    try:
+        text = content.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return {"ok": False, "error": "The cookies file must be a UTF-8 Netscape-format text file."}
+
+    has_youtube_cookie = False
+    for line in text.splitlines():
+        if not line or (line.startswith("#") and not line.startswith("#HttpOnly_")):
+            continue
+        fields = line.split("\t")
+        if len(fields) < 7:
+            continue
+        domain = fields[0]
+        if domain.startswith("#HttpOnly_"):
+            domain = domain[len("#HttpOnly_"):]
+        domain = domain.lstrip(".").lower()
+        if domain == "youtube.com" or domain.endswith(".youtube.com"):
+            has_youtube_cookie = True
+            break
+    if not has_youtube_cookie:
+        return {"ok": False, "error": "No YouTube cookie entries found. Export cookies for youtube.com in Netscape format."}
+
+    temporary_file = CLIP_COOKIES_FILE.with_name(CLIP_COOKIES_FILE.name + ".tmp")
+    try:
+        temporary_file.write_bytes(content)
+        temporary_file.chmod(0o600)
+        temporary_file.replace(CLIP_COOKIES_FILE)
+        CLIP_COOKIES_FILE.chmod(0o600)
+    except OSError as error:
+        temporary_file.unlink(missing_ok=True)
+        return {"ok": False, "error": f"Could not save the cookies file: {error}"}
+
+    return {"ok": True, "message": "YouTube cookies saved securely for Clipping Story."}
+
+
+@app.delete("/api/clipping/cookies")
+def remove_clipping_cookies():
+    CLIP_COOKIES_FILE.unlink(missing_ok=True)
+    return {"ok": True, "message": "Clipping YouTube cookies removed."}
+
+
+class ClipGenerateIn(BaseModel):
+    channel_id: str
+
+
+@app.post("/api/clipping/generate")
+def generate_clipping_channel(request_data: ClipGenerateIn):
+    """Manually queue every saved URL or uploaded source for a clipping channel."""
+    channel = get_channel(request_data.channel_id)
+    if not channel or channel.get("type") != "clipping":
+        return {"ok": False, "error": "unknown clipping channel"}
+    sources = [source for source in normalize_clip_sources(channel.get("clip_sources", []))
+               if _clip_source_reference(source)]
+    if not sources:
+        return {"ok": False, "error": "add and save at least one source URL or uploaded video first"}
+    clip_duration = int(channel.get("clip_duration", 60) or 60)
+    jobs = load_clip_jobs()
+    queued = []
+    for source in sources:
+        source_key = _clip_source_key(channel["id"], {
+            **source, "clip_duration": clip_duration,
+        })
+        active = next((saved for saved in jobs.values()
+                       if saved.get("auto_source_key") == source_key
+                       and saved.get("status") in ("queued", "starting", "downloading", "downloaded",
+                                                    "transcribing", "transcribed", "analyzing", "analyzed", "clipping")), None)
+        if active:
+            queued.append(active["id"])
+            continue
+        source_ref = _clip_source_reference(source)
+        created = _create_clip_job(
+            [source_ref], source["num_clips"], clip_duration, "", channel["id"],
+            "schedule", source["id"], source_key, [_clip_source_label(source)],
+        )
+        queued.append(created["id"])
+        jobs[created["id"]] = created
+    return {"ok": True, "queued": len(queued), "job_ids": queued}
 
 
 @app.get("/api/clipping/jobs")
 def get_clipping_jobs():
     """Get all clipping jobs."""
-    jobs = load_clip_jobs()
-    # Clean up old jobs (>7 days)
-    now = time.time()
-    to_remove = [jid for jid, j in jobs.items()
-                 if j.get("status") in ("done", "error") and now - j.get("completed_at", j.get("created_at", 0)) > 604800]
-    for jid in to_remove:
-        del jobs[jid]
-    if to_remove:
-        save_clip_jobs(jobs)
+    def prune_old_jobs(jobs):
+        now = time.time()
+        to_remove = [jid for jid, job in jobs.items()
+                     if job.get("status") in ("done", "error")
+                     and now - job.get("completed_at", job.get("created_at", 0)) > 604800]
+        for jid in to_remove:
+            del jobs[jid]
+        return bool(to_remove)
 
-    return {"jobs": list(jobs.values())}
+    jobs = _update_clip_jobs(prune_old_jobs)
+
+    queue_positions = {job_id: index + 1 for index, job_id in enumerate(load_clip_queue())}
+    job_list = []
+    for job in jobs.values():
+        item = dict(job)
+        item["queue_position"] = queue_positions.get(item.get("id"))
+        job_list.append(item)
+    job_list.sort(key=lambda item: item.get("created_at", 0), reverse=True)
+    return {"jobs": job_list}
+
+
+@app.post("/api/clipping/jobs/{job_id}/retry")
+def retry_clipping_job(job_id: str):
+    """Queue a fresh attempt using the failed job's saved inputs and settings."""
+    with CLIP_RETRY_LOCK:
+        jobs = load_clip_jobs()
+        failed_job = jobs.get(job_id)
+        if not failed_job:
+            return {"ok": False, "error": "clipping job not found"}
+        if failed_job.get("status") != "error":
+            return {"ok": False, "error": "only failed clipping jobs can be restarted"}
+
+        previous_retry = jobs.get(failed_job.get("retry_job_id", ""))
+        active_statuses = {
+            "queued", "starting", "downloading", "downloaded", "transcribing",
+            "transcribed", "analyzing", "analyzed", "clipping",
+        }
+        if previous_retry and previous_retry.get("status") in active_statuses:
+            return {
+                "ok": True,
+                "job_id": previous_retry["id"],
+                "existing": True,
+                "message": "A restart attempt is already queued or running.",
+            }
+
+        stored_urls = failed_job.get("urls")
+        urls = [url.strip() for url in stored_urls if isinstance(url, str) and url.strip()] \
+            if isinstance(stored_urls, list) else []
+        if not urls and failed_job.get("url"):
+            urls = [str(failed_job["url"]).strip()]
+        if not urls:
+            return {"ok": False, "error": "the failed job has no saved source URL"}
+        for source_ref in urls:
+            if source_ref.startswith("uploaded://") and not _clip_source_path(source_ref.removeprefix("uploaded://")):
+                return {"ok": False, "error": "the uploaded source file was removed; upload it again before restarting"}
+
+        try:
+            num_clips = max(1, min(20, int(failed_job.get("num_clips", 5))))
+            clip_duration = max(5, min(600, int(failed_job.get("clip_duration", 60))))
+        except (TypeError, ValueError):
+            return {"ok": False, "error": "the failed job has invalid saved clipping settings"}
+
+        upload_mode = failed_job.get("upload_mode", "schedule")
+        if upload_mode not in ("save", "now", "schedule"):
+            upload_mode = "schedule"
+        retry_job = _create_clip_job(
+            urls, num_clips, clip_duration, failed_job.get("language", ""),
+            failed_job.get("channel_id", ""), upload_mode,
+            failed_job.get("source_id", ""), failed_job.get("auto_source_key", ""),
+            failed_job.get("source_labels", urls),
+        )
+
+        def link_retry(saved_jobs):
+            original = saved_jobs.get(job_id)
+            if not original or original.get("status") != "error":
+                return False
+            original["retry_job_id"] = retry_job["id"]
+            original["updated_at"] = time.time()
+            return True
+
+        _update_clip_jobs(link_retry)
+        _clip_log(f"[clipping {retry_job['id']}] Restarted failed job {job_id}")
+        return {
+            "ok": True,
+            "job_id": retry_job["id"],
+            "message": "Restarted using the saved video link and settings.",
+        }
+
+
+@app.get("/api/clipping/queue")
+def get_clipping_queue():
+    jobs = load_clip_jobs()
+    queue = [dict(jobs[job_id]) for job_id in load_clip_queue() if job_id in jobs]
+    pending = load_clip_pending_uploads()
+    uploads = []
+    for key, info in pending.items():
+        channel = get_channel(info.get("channel_id", ""))
+        uploads.append({
+            "id": key,
+            "clip_path": info.get("clip_path", ""),
+            "title": info.get("clip_title", "Clip"),
+            "channel_name": channel.get("name", "Unknown") if channel else "Unknown",
+            "upload_at": info.get("upload_at", 0),
+            "retry_after": info.get("retry_after", 0),
+            "last_error": info.get("last_error", ""),
+        })
+    uploads.sort(key=lambda item: item.get("upload_at", 0))
+    return {"generation": queue, "uploads": uploads}
+
+
+@app.get("/api/clipping/logs")
+def get_clipping_logs():
+    with CLIP_LOG_LOCK:
+        logs = load_json(CLIP_LOG_FILE, [])
+    return {"logs": logs[-200:] if isinstance(logs, list) else []}
 
 
 @app.get("/api/clipping/clips")
@@ -3150,6 +4086,11 @@ def upload_clip_now(body: dict):
 
     try:
         _upload_single_clip(channel_id, ci)
+        pending = load_clip_pending_uploads()
+        for key, info in list(pending.items()):
+            if info.get("clip_path") == clip_path:
+                del pending[key]
+        save_clip_pending_uploads(pending)
         return {"ok": True}
     except Exception as e:
         return {"ok": False, "error": str(e)[:200]}

@@ -2256,7 +2256,13 @@ let clipChannelSig = "";
 
 function renderClipChannels(s) {
   const clipChannels = (s.channels || []).filter(ch => ch.type === "clipping");
-  const sig = JSON.stringify(clipChannels.map((c) => [c.id, c.connected, c.youtube]));
+  const sig = JSON.stringify([
+    clipChannels.map((c) => [c.id, c.name, c.enabled, c.clip_uploads_per_day, c.clip_duration,
+      c.clip_sources, c.connected, c.youtube, c.fb_page_id, c.post_to_facebook, c.watermark_text,
+      c.thumbnail_file, c.intro_file, c.outro_file, !!c.meta?.instagram?.connected, !!c.tiktok?.connected]),
+    (s.social_media?.facebook || []).map((p) => [p.id, p.name]),
+    (s.social_media?.tiktok || []).map((a) => [a.id, a.open_id, a.display_name]),
+  ]);
   const box = $("clipChannelCards");
   if (!box) return;
   if (sig === clipChannelSig) {
@@ -2268,7 +2274,6 @@ function renderClipChannels(s) {
   }
   clipChannelSig = sig;
   box.innerHTML = clipChannels.length ? "" : "<p class='hint'>No clipping channels yet — add one above.</p>";
-  const dailyOpts = s.daily_video_options || {};
   clipChannels.forEach((ch) => {
     const card = document.createElement("div");
     card.className = "ch-card";
@@ -2280,7 +2285,7 @@ function renderClipChannels(s) {
       </div>
       <p class="ch-status hint">${esc(channelStatusText(ch))}</p>
       <div class="ch-grid">
-        <div class="field"><label>Clips per day</label><select class="ch-daily">${options(dailyOpts, String(ch.daily_video_count || 5))}</select></div>
+        <div class="field"><label>Clips uploaded per day</label><select class="ch-daily">${Array.from({ length: 100 }, (_, i) => i + 1).map((n) => `<option value="${n}" ${Number(ch.clip_uploads_per_day || 5) === n ? "selected" : ""}>${n}</option>`).join("")}</select></div>
         <div class="field"><label>Default clip length (sec)</label>
           <select class="ch-clip-length">
             <option value="30" ${ch.clip_duration == 30 ? "selected" : ""}>30s</option>
@@ -2289,6 +2294,65 @@ function renderClipChannels(s) {
             <option value="120" ${ch.clip_duration == 120 ? "selected" : ""}>120s</option>
           </select></div>
       </div>
+      <details class="adv">
+        <summary>Video editing</summary>
+        <div class="field">
+          <label>Watermark text</label>
+          <input type="text" class="ch-watermark" value="${esc(ch.watermark_text || "")}" placeholder="e.g. My Channel Name">
+          <p class="hint small">Text shown on the video. Leave empty for no watermark.</p>
+        </div>
+        <div class="field">
+          <label>Custom thumbnail</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-thumb-input" accept="image/*" style="flex:1">
+            <button class="btn ch-thumb-upload">Upload</button>
+            <button class="btn btn-danger ch-thumb-del ${ch.thumbnail_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-thumb-status hint small">${ch.thumbnail_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">1280×720 recommended. Used when uploading to YouTube.</p>
+        </div>
+        <div class="field">
+          <label>Intro clip</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-intro-input" accept="video/*" style="flex:1">
+            <button class="btn ch-intro-upload">Upload</button>
+            <button class="btn btn-danger ch-intro-del ${ch.intro_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-intro-status hint small">${ch.intro_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">Short MP4 clip played before each video (1–3 seconds).</p>
+        </div>
+        <div class="field">
+          <label>Outro clip</label>
+          <div class="row" style="gap:8px;align-items:center">
+            <input type="file" class="ch-outro-input" accept="video/*" style="flex:1">
+            <button class="btn ch-outro-upload">Upload</button>
+            <button class="btn btn-danger ch-outro-del ${ch.outro_file ? "" : "hidden"}">Remove</button>
+            <span class="ch-outro-status hint small">${ch.outro_file ? "✓ Uploaded" : "None"}</span>
+          </div>
+          <p class="hint small">Short MP4 clip played after each video (1–3 seconds).</p>
+        </div>
+        <button class="btn ch-save-watermark">Save watermark</button>
+      </details>
+      <details class="adv">
+        <summary>Social media</summary>
+        <p class="hint small">Choose the Facebook Page for this channel and connect the other available platforms.</p>
+        <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="muted small">Post to:</span>
+          <button class="social-icon-btn ch-social-fb ${ch.fb_page_id ? "connected" : ""}" title="Select Facebook Page">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.fb_page_id ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><path d="M18 2h-3a5 5 0 0 0-5 5v3H7v4h3v8h4v-8h3l1-4h-4V7a1 1 0 0 1 1-1h3z"/></svg>
+          </button>
+          <select class="ch-fb-page" style="flex:1;min-width:120px;">
+            <option value="">— Page —</option>
+            ${(s.social_media?.facebook || []).map((p) => `<option value="${p.id}" ${ch.fb_page_id === p.id ? "selected" : ""}>${esc(p.name || p.id)}</option>`).join("")}
+          </select>
+          <button class="social-icon-btn ch-social-ig ${ch.meta?.instagram?.connected ? "connected" : ""}" title="Connect Instagram">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.meta?.instagram?.connected ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><rect x="2" y="2" width="20" height="20" rx="5" ry="5"/><path d="M16 11.37A4 4 0 1 1 12.63 8 4 4 0 0 1 16 11.37z"/><line x1="17.5" y1="6.5" x2="17.51" y2="6.5"/></svg>
+          </button>
+          <button class="social-icon-btn ch-social-tt ${ch.tiktok?.connected ? "connected" : ""}" title="Connect TikTok">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="${ch.tiktok?.connected ? "currentColor" : "none"}" stroke="currentColor" stroke-width="2"><path d="M9 12a4 4 0 1 0 4 4V4a5 5 0 0 0 5 5"/></svg>
+          </button>
+        </div>
+      </details>
       <div class="ch-actions">
         <button class="btn btn-primary ch-save">Save</button>
         <button class="btn ch-gen">Generate</button>
@@ -2305,21 +2369,92 @@ function renderClipChannels(s) {
       <p class="ch-msg hint"></p>`;
     const q = (sel) => card.querySelector(sel);
     const msg = q(".ch-msg");
+    const fbPageSelect = q(".ch-fb-page");
+    if (fbPageSelect) fbPageSelect.onchange = () => {
+      q(".ch-social-fb")?.classList.toggle("connected", !!fbPageSelect.value);
+    };
+    const igBtn = q(".ch-social-ig");
+    if (igBtn) {
+      igBtn.onclick = async () => {
+        try {
+          const res = await API.post(`/api/channels/${ch.id}/meta/connect`);
+          if (!res.ok) { flash(msg, res.error || "Failed"); return; }
+          const pop = window.open(res.auth_url, `meta-signin-${Date.now()}`, "width=520,height=680,menubar=no,toolbar=no,location=no");
+          if (!pop || pop.closed) { flash(msg, "Popup blocked"); return; }
+          let attempts = 0;
+          const poll = setInterval(async () => {
+            attempts++;
+            try {
+              const status = await API.get("/api/status");
+              const channel = (status.channels || []).find((item) => item.id === ch.id);
+              if (channel?.meta?.instagram?.connected) {
+                clearInterval(poll);
+                refreshAll();
+              }
+            } catch (e) {}
+            if (pop.closed || attempts >= 120) clearInterval(poll);
+            if (attempts >= 120) flash(msg, "Timeout");
+          }, 1000);
+        } catch (e) { flash(msg, `Error: ${e.message}`); }
+      };
+    }
+    const ttBtn = q(".ch-social-tt");
+    if (ttBtn) {
+      ttBtn.onclick = async () => {
+        const res = await API.post("/api/social-media/connect", { platform: "tiktok" });
+        if (!res.ok) { flash(msg, res.error || "TikTok not configured"); return; }
+        const pop = window.open(res.url, `tiktok-signin-${Date.now()}`, "width=520,height=680,menubar=no,toolbar=no,location=no");
+        if (!pop || pop.closed) { flash(msg, "Popup blocked"); return; }
+        let attempts = 0;
+        const poll = setInterval(async () => {
+          attempts++;
+          try {
+            const status = await API.get("/api/status");
+            const accounts = status.social_media?.tiktok || [];
+            if (accounts.length > (s.social_media?.tiktok || []).length) {
+              clearInterval(poll);
+              refreshAll();
+            }
+          } catch (e) {}
+          if (pop.closed || attempts >= 120) clearInterval(poll);
+          if (attempts >= 120) flash(msg, "Timeout");
+        }, 1000);
+      };
+    }
     q(".ch-save").onclick = async () => {
+      const clipSources = [...card.querySelectorAll(".clip-url-box")].map((linkBox) => ({
+        id: linkBox.dataset.sourceId,
+        url: linkBox.querySelector(".clip-url-input").value.trim(),
+        source_file_id: linkBox.querySelector(".clip-url-input").value.trim()
+          ? "" : (linkBox.dataset.sourceFileId || ""),
+        source_file_name: linkBox.querySelector(".clip-url-input").value.trim()
+          ? "" : (linkBox.dataset.sourceFileName || ""),
+        num_clips: parseInt(linkBox.querySelector(".clip-count-input").value, 10) || 5,
+      }));
+      const fbPageId = fbPageSelect?.value || "";
       const res = await API.post(`/api/channels/${ch.id}`, {
         name: q(".ch-name").value,
         enabled: q(".ch-enabled").checked,
-        daily_video_count: parseInt(q(".ch-daily").value, 10) || 5,
+        clip_uploads_per_day: parseInt(q(".ch-daily").value, 10) || 5,
         clip_duration: parseInt(q(".ch-clip-length").value, 10) || 60,
+        clip_sources: clipSources,
+        fb_page_id: fbPageId,
+        post_to_facebook: !!fbPageId,
       });
-      flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
-      clipChannelSig = ""; refreshStatus();
+      if (!res.ok) {
+        flash(msg, `✗ ${res.error}`);
+        return;
+      }
+      clipChannelSig = "";
+      await refreshAll();
+      const updatedCard = box.querySelector(`[data-cid="${ch.id}"]`);
+      if (updatedCard) flash(updatedCard.querySelector(".ch-msg"), "✓ Saved; new source links will start processing in the clipping queue.");
     };
     q(".ch-gen").onclick = async () => {
-      const res = await API.post("/api/generate", { channel_id: ch.id });
-      if (res.ok) flash(msg, res.message || "Added to queue.");
+      const res = await API.post("/api/clipping/generate", { channel_id: ch.id });
+      if (res.ok) flash(msg, `✓ Queued ${res.queued} source link(s) in Clipping Story.`);
       else flash(msg, `✗ ${res.error}`);
-      refreshStatus();
+      renderClipJobs();
     };
     q(".ch-dup").onclick = async () => {
       const res = await API.post(`/api/channels/${ch.id}/duplicate`);
@@ -2340,7 +2475,50 @@ function renderClipChannels(s) {
       await API.del(`/api/channels/${ch.id}`);
       clipChannelSig = ""; refreshAll();
     };
-    // Video links section
+    q(".ch-save-watermark").onclick = async () => {
+      const res = await API.post(`/api/channels/${ch.id}/video-edit`, { watermark_text: q(".ch-watermark").value });
+      flash(msg, res.ok ? "✓ Watermark saved" : `✗ ${res.error}`);
+      if (res.ok) { clipChannelSig = ""; refreshStatus(); }
+    };
+    const uploadAsset = async (type, inputEl, uploadBtn, delBtn, statusEl) => {
+      const file = inputEl.files[0];
+      if (!file) { flash(msg, "Pick a file first."); return; }
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = "Uploading…";
+      try {
+        const formData = new FormData();
+        formData.append("type", type);
+        formData.append("file", file);
+        const res = await API.postForm(`/api/channels/${ch.id}/upload-asset`, formData);
+        if (res.ok) {
+          delBtn.classList.remove("hidden");
+          statusEl.textContent = "✓ Uploaded";
+          flash(msg, `✓ ${type} uploaded`);
+          clipChannelSig = "";
+        } else flash(msg, `✗ ${res.error}`);
+      } finally {
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = "Upload";
+      }
+    };
+    const deleteAsset = async (type, delBtn, statusEl) => {
+      if (!confirm(`Remove the ${type}?`)) return;
+      const res = await API.del(`/api/channels/${ch.id}/asset/${type}`);
+      if (res.ok) {
+        delBtn.classList.add("hidden");
+        statusEl.textContent = "None";
+        flash(msg, `✓ ${type} removed`);
+        clipChannelSig = "";
+        refreshStatus();
+      } else flash(msg, `✗ ${res.error}`);
+    };
+    q(".ch-thumb-upload").onclick = () => uploadAsset("thumbnail", q(".ch-thumb-input"), q(".ch-thumb-upload"), q(".ch-thumb-del"), q(".ch-thumb-status"));
+    q(".ch-thumb-del").onclick = () => deleteAsset("thumbnail", q(".ch-thumb-del"), q(".ch-thumb-status"));
+    q(".ch-intro-upload").onclick = () => uploadAsset("intro", q(".ch-intro-input"), q(".ch-intro-upload"), q(".ch-intro-del"), q(".ch-intro-status"));
+    q(".ch-intro-del").onclick = () => deleteAsset("intro", q(".ch-intro-del"), q(".ch-intro-status"));
+    q(".ch-outro-upload").onclick = () => uploadAsset("outro", q(".ch-outro-input"), q(".ch-outro-upload"), q(".ch-outro-del"), q(".ch-outro-status"));
+    q(".ch-outro-del").onclick = () => deleteAsset("outro", q(".ch-outro-del"), q(".ch-outro-status"));
+    // Persisted source links belong to the clipping channel, not the regular video queue.
     const clipLinksContainer = q(".clip-links-container");
     if (clipLinksContainer) {
       const addVideoBtn = q(".clip-add-video-btn");
@@ -2350,8 +2528,11 @@ function renderClipChannels(s) {
           clipLinksContainer.insertBefore(linkBox, addVideoBtn);
         };
       }
-      const linkBox = createClipBox(ch.id);
-      clipLinksContainer.insertBefore(linkBox, q(".clip-add-video-btn"));
+      const savedSources = Array.isArray(ch.clip_sources) ? ch.clip_sources : [];
+      (savedSources.length ? savedSources : [{}]).forEach((source) => {
+        const linkBox = createClipBox(ch.id, source, ch.clip_duration);
+        clipLinksContainer.insertBefore(linkBox, addVideoBtn);
+      });
     }
     box.appendChild(card);
   });
@@ -2377,25 +2558,86 @@ $("addClipChannel").onclick = async () => {
 // Clipping Story — simplified per-box URL system
 let clipBoxCounter = 0;
 
-function createClipBox(channelId) {
+async function uploadClipSourceFile(box, file) {
+  const channelId = box.dataset.channelId || "";
+  const sourceId = box.dataset.sourceId || "";
+  const status = box.querySelector(".clip-source-file-status");
+  let uploadId = "";
+  try {
+    const start = await API.post("/api/clipping/source-upload/start", {
+      channel_id: channelId,
+      source_id: sourceId,
+      filename: file.name,
+      size: file.size,
+    });
+    if (!start.ok) throw new Error(start.error || "Could not start source upload");
+    uploadId = start.upload_id;
+
+    for (let index = 0; index < start.chunk_count; index++) {
+      const offset = index * start.chunk_size;
+      const chunk = file.slice(offset, Math.min(file.size, offset + start.chunk_size));
+      const form = new FormData();
+      form.append("file", chunk, file.name);
+      const response = await API.postForm(
+        `/api/clipping/source-upload/${encodeURIComponent(uploadId)}/chunk/${index}`,
+        form,
+      );
+      if (!response.ok) throw new Error(response.error || `Upload chunk ${index + 1} failed`);
+      status.textContent = `Uploading ${Math.round(((index + 1) / start.chunk_count) * 100)}%`;
+    }
+
+    const result = await API.post(
+      `/api/clipping/source-upload/${encodeURIComponent(uploadId)}/complete`, {},
+    );
+    if (!result.ok) throw new Error(result.error || "Could not finish source upload");
+    box.dataset.sourceFileId = result.source_file_id;
+    box.dataset.sourceFileName = result.filename || file.name;
+    box.querySelector(".clip-url-input").value = "";
+    box.querySelector(".clip-source-file").value = "";
+    box.querySelector(".clip-remove-source-btn").classList.remove("hidden");
+    status.textContent = `✓ Uploaded: ${result.filename || file.name}`;
+    return result.source_file_id;
+  } catch (error) {
+    if (uploadId) {
+      try { await API.del(`/api/clipping/source-upload/${encodeURIComponent(uploadId)}`); } catch (_) {}
+    }
+    throw error;
+  }
+}
+
+function createClipBox(channelId, source = {}, defaultDuration = 60) {
   clipBoxCounter++;
   const box = document.createElement("div");
   box.className = "clip-url-box";
   if (channelId) box.dataset.channelId = channelId;
+  box.dataset.sourceId = source.id || `clip-source-${Date.now()}-${clipBoxCounter}`;
+  box.dataset.sourceFileId = source.source_file_id || "";
+  box.dataset.sourceFileName = source.source_file_name || "";
 
   box.innerHTML = `
     <div class="clip-url-box-header">
       <span class="box-num">Link #${clipBoxCounter}</span>
       <button class="btn btn-small clip-remove-btn" title="Remove">✕</button>
     </div>
-    <div class="field">
-      <label>Video URL</label>
-      <input type="url" class="clip-url-input" placeholder="https://youtube.com/watch?v=... or any video link">
+    <div class="clip-source-upload">
+      <label>Source video file (recommended)</label>
+      <div class="row">
+        <input type="file" class="clip-source-file" accept="video/*,.mp4,.m4v,.mov,.mkv,.webm,.avi,.mpeg,.mpg">
+        <button class="btn btn-small btn-ghost clip-remove-source-btn ${source.source_file_id ? "" : "hidden"}">Remove saved file</button>
+      </div>
+      <span class="clip-source-file-status hint small">${source.source_file_id ? `Saved: ${esc(source.source_file_name || "source video")}` : "Choose a video you own or have permission to clip, then click Clip now."}</span>
     </div>
+    <details class="clip-url-fallback" ${source.url ? "open" : ""}>
+      <summary>Use a public video URL instead (may be blocked)</summary>
+      <div class="field">
+        <label>Direct video URL</label>
+        <input type="url" class="clip-url-input" value="${esc(source.url || "")}" placeholder="Directly downloadable video URL">
+      </div>
+    </details>
     <div class="clip-url-box-grid">
       <div class="field">
         <label>Clips to extract</label>
-        <input type="number" min="1" max="20" value="5" class="clip-count-input">
+        <input type="number" min="1" max="20" value="${Number(source.num_clips || 5)}" class="clip-count-input">
       </div>
     </div>
     <div class="clip-url-box-actions">
@@ -2407,21 +2649,41 @@ function createClipBox(channelId) {
   const clipBtn = box.querySelector(".clip-start-btn");
   clipBtn.onclick = async () => {
     const url = box.querySelector(".clip-url-input").value.trim();
-    if (!url) { showBoxMsg(box, "Enter a video URL first.", "err"); return; }
+    const file = box.querySelector(".clip-source-file").files?.[0];
+    let sourceFileId = url ? "" : (box.dataset.sourceFileId || "");
+    if (!url && !file && !sourceFileId) {
+      showBoxMsg(box, "Choose a source video file, or expand the URL option.", "err");
+      return;
+    }
     const numClips = parseInt(box.querySelector(".clip-count-input").value) || 5;
     const channelId = box.dataset.channelId || "";
+    const channelCard = box.closest(".ch-card");
+    const clipDuration = parseInt(channelCard?.querySelector(".ch-clip-length")?.value, 10) || defaultDuration || 60;
 
     clipBtn.disabled = true;
-    clipBtn.textContent = "⏳ Clipping...";
-    showBoxMsg(box, "Starting...");
+    clipBtn.textContent = file ? "⏳ Uploading..." : "⏳ Queuing...";
+    showBoxMsg(box, file
+      ? "Uploading the video and starting clipping… keep this page open."
+      : "Adding this source to the separate clipping queue...");
 
     try {
-      const res = await API.post("/api/clipping/start", {
-        urls: [url], num_clips: numClips,
-        channel_id: channelId, upload_mode: "schedule",
-      });
+      if (file) {
+        showBoxMsg(box, "Uploading source video…");
+        sourceFileId = await uploadClipSourceFile(box, file);
+      }
+      const payload = {
+        num_clips: numClips, clip_duration: clipDuration,
+        channel_id: channelId, source_id: box.dataset.sourceId, upload_mode: "schedule",
+      };
+      if (sourceFileId) payload.source_file_id = sourceFileId;
+      else payload.urls = [url];
+      const res = await API.post("/api/clipping/start", payload);
       if (res.ok) {
-        showBoxMsg(box, `✓ Job started! ~${numClips} clips expected.`, "ok");
+        showBoxMsg(box, res.existing
+          ? "⏳ This source is already queued or processing. See Live Clipping Progress."
+          : `✓ Queued immediately. Up to ${numClips} clips will be prepared before their upload slots.`, "ok");
+        renderClipJobs();
+        renderClipQueue();
       } else {
         showBoxMsg(box, `✗ ${res.error || "Failed"}`, "err");
       }
@@ -2429,7 +2691,34 @@ function createClipBox(channelId) {
       showBoxMsg(box, `✗ ${e.message}`, "err");
     }
     clipBtn.disabled = false;
-    clipBtn.textContent = "🎬 Clip";
+    clipBtn.textContent = "🎬 Clip now";
+  };
+
+  const removeSourceBtn = box.querySelector(".clip-remove-source-btn");
+  removeSourceBtn.onclick = async () => {
+    const sourceFileId = box.dataset.sourceFileId;
+    if (!sourceFileId || !confirm("Remove this uploaded source file from the server?")) return;
+    removeSourceBtn.disabled = true;
+    try {
+      const response = await API.del(`/api/clipping/sources/${encodeURIComponent(sourceFileId)}`);
+      if (!response.ok) throw new Error(response.error || "Could not remove source file");
+      box.dataset.sourceFileId = "";
+      box.dataset.sourceFileName = "";
+      box.querySelector(".clip-source-file-status").textContent = "No uploaded source file.";
+      removeSourceBtn.classList.add("hidden");
+      showBoxMsg(box, "✓ Uploaded source removed.", "ok");
+    } catch (error) {
+      showBoxMsg(box, `✗ ${error.message}`, "err");
+    } finally {
+      removeSourceBtn.disabled = false;
+    }
+  };
+
+  const urlInput = box.querySelector(".clip-url-input");
+  urlInput.oninput = () => {
+    if (urlInput.value.trim() && box.dataset.sourceFileId) {
+      box.querySelector(".clip-source-file-status").textContent = "The URL is used unless you choose a new source file.";
+    }
   };
 
   const removeBtn = box.querySelector(".clip-remove-btn");
@@ -2444,6 +2733,64 @@ function showBoxMsg(box, msg, type) {
   el.className = "clip-url-box-msg" + (type ? ` ${type}` : "");
 }
 
+async function renderClipCookies() {
+  const status = $("clipCookiesStatus");
+  const removeButton = $("removeClipCookies");
+  if (!status) return;
+  try {
+    const response = await API.get("/api/clipping/cookies");
+    status.textContent = response.configured
+      ? "✓ YouTube cookies are saved for clipping URL downloads."
+      : "No cookies saved. Source-file upload remains available.";
+    if (removeButton) removeButton.disabled = !response.configured;
+  } catch (error) {
+    status.textContent = `Could not check cookie status: ${error.message}`;
+  }
+}
+
+const uploadClipCookiesButton = $("uploadClipCookies");
+if (uploadClipCookiesButton) uploadClipCookiesButton.onclick = async () => {
+  const input = $("clipCookiesFile");
+  const status = $("clipCookiesStatus");
+  const file = input?.files?.[0];
+  if (!file) {
+    if (status) status.textContent = "Choose your Netscape-format cookies.txt file first.";
+    return;
+  }
+  const form = new FormData();
+  form.append("file", file);
+  uploadClipCookiesButton.disabled = true;
+  try {
+    const response = await API.postForm("/api/clipping/cookies", form);
+    if (status) status.textContent = response.ok
+      ? `✓ ${response.message}`
+      : `✗ ${response.error || "Upload failed"}`;
+    if (response.ok && input) input.value = "";
+    await renderClipCookies();
+  } catch (error) {
+    if (status) status.textContent = `✗ ${error.message}`;
+  } finally {
+    uploadClipCookiesButton.disabled = false;
+  }
+};
+
+const removeClipCookiesButton = $("removeClipCookies");
+if (removeClipCookiesButton) removeClipCookiesButton.onclick = async () => {
+  if (!confirm("Remove the saved YouTube cookies used by Clipping Story?")) return;
+  const status = $("clipCookiesStatus");
+  removeClipCookiesButton.disabled = true;
+  try {
+    const response = await API.del("/api/clipping/cookies");
+    if (status) status.textContent = response.ok
+      ? `✓ ${response.message}`
+      : `✗ ${response.error || "Remove failed"}`;
+    await renderClipCookies();
+  } catch (error) {
+    if (status) status.textContent = `✗ ${error.message}`;
+    removeClipCookiesButton.disabled = false;
+  }
+};
+
 // Render active clip jobs
 function renderClipJobs() {
   const list = $("clipJobList");
@@ -2453,8 +2800,8 @@ function renderClipJobs() {
   API.get("/api/clipping/jobs").then(r => {
     const jobs = r.jobs || [];
     const active = jobs.filter(j => !["done", "error"].includes(j.status));
-    const recent = jobs.filter(j => ["done", "error"].includes(j.status)).slice(-3);
-    const show = [...active, ...recent].slice(-5);
+    const recent = jobs.filter(j => ["done", "error"].includes(j.status)).slice(0, 3);
+    const show = [...active, ...recent].slice(0, 8);
 
     if (show.length === 0) {
       list.innerHTML = "";
@@ -2466,20 +2813,129 @@ function renderClipJobs() {
     list.innerHTML = show.map(j => {
       const statusIcon = j.status === "done" ? "✅" : j.status === "error" ? "❌" : "⏳";
       const urlCount = (j.urls || []).length || (j.url ? 1 : 0);
-      const urlShort = (j.url || (j.urls && j.urls[0]) || "").replace(/https?:\/\//, "").substring(0, 60);
+      const sourceLabel = (j.source_labels || [])[0] || j.url || (j.urls && j.urls[0]) || "";
+      const urlShort = String(sourceLabel).replace(/https?:\/\//, "").substring(0, 60);
       const clips = j.clips ? j.clips.length : 0;
+      const pct = Math.max(0, Math.min(100, Number(j.progress_percent) || 0));
+      const stageLabels = {
+        queued: "Waiting in clipping queue",
+        starting: "Starting",
+        downloading: "Downloading source video",
+        downloaded: "Download complete",
+        transcribing: "Transcribing audio",
+        transcribed: "Transcription complete",
+        analyzing: "Finding highlights",
+        analyzed: "Highlights found",
+        clipping: "Creating clips",
+        done: "Complete",
+        error: "Failed",
+      };
+      const stage = stageLabels[j.progress_stage || j.status] || j.status;
+      const queueDetail = j.queue_position ? `Queue position ${j.queue_position}` : "";
+      const videoProgress = j.video_count > 1
+        ? `Video ${j.video_index || 1} of ${j.video_count}`
+        : "";
+      const clipProgress = j.clip_total
+        ? `Clip ${j.clip_current} of ${j.clip_total}`
+        : "";
+      const detail = [queueDetail, videoProgress, clipProgress].filter(Boolean).join(" · ");
       return `
-        <div class="card" style="padding:0.75rem;margin-bottom:0.5rem;">
-          <div style="display:flex;justify-content:space-between;align-items:center">
-            <div>
-              <strong>${statusIcon} ${esc(j.message || j.status)}</strong>
-              <p class="muted small">${urlCount} video(s) · ${clips} clips · ${esc(urlShort)}</p>
-            </div>
-            <span class="muted small">${j.num_clips} clips/video · ${j.clip_duration}s</span>
+        <div class="card clip-job-card" style="padding:0.75rem;margin-bottom:0.5rem;">
+          <div class="clip-job-heading">
+            <strong>${statusIcon} ${esc(stage)}${detail ? ` · ${esc(detail)}` : ""}</strong>
+            <span class="muted small">${pct}%</span>
           </div>
+          <div class="progress-bar clip-job-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
+            <div class="progress-bar-fill" style="width:${pct}%"></div>
+          </div>
+          <p class="clip-job-message">${esc(j.message || j.status)}</p>
+          <p class="muted small">${urlCount} video(s) · ${clips} clips created · ${esc(urlShort)} · Target: ${j.num_clips} clips/video at ${j.clip_duration}s</p>
+          ${j.status === "error" ? `<button class="btn btn-small clip-job-retry" data-job-id="${esc(j.id)}">↻ Restart</button>` : ""}
         </div>
       `;
     }).join("");
+    list.querySelectorAll(".clip-job-retry").forEach((button) => {
+      button.onclick = async () => {
+        button.disabled = true;
+        button.textContent = "Restarting…";
+        try {
+          const response = await API.post(
+            `/api/clipping/jobs/${encodeURIComponent(button.dataset.jobId)}/retry`, {},
+          );
+          if (!response.ok) {
+            button.disabled = false;
+            button.textContent = "↻ Restart";
+            button.title = response.error || "Could not restart this clipping job";
+            return;
+          }
+          renderClipJobs();
+          renderClipQueue();
+        } catch (error) {
+          button.disabled = false;
+          button.textContent = "↻ Restart";
+          button.title = error.message || "Could not restart this clipping job";
+        }
+      };
+    });
+  });
+}
+
+const clipUploadsInProgress = new Set();
+const clipUploadErrors = new Map();
+
+function renderClipQueue() {
+  const queueList = $("clipQueueList");
+  const queueEmpty = $("clipQueueEmpty");
+  const uploadList = $("clipUploadQueue");
+  const uploadEmpty = $("clipUploadQueueEmpty");
+  if (!queueList || !uploadList) return;
+  API.get("/api/clipping/queue").then((response) => {
+    const generation = response.generation || [];
+    queueList.innerHTML = generation.map((job, index) => `
+      <div class="clip-queue-row">
+        <strong>#${index + 1} · ${esc(job.status || "queued")}</strong>
+        <span>${esc(job.name || job.channel_id || "Clipping job")}</span>
+        <span class="muted small">${esc((job.source_labels || [])[0] || job.url || (job.urls || [""])[0] || "")}</span>
+        <span>${Number(job.num_clips || 0)} clips requested</span>
+      </div>`).join("");
+    if (queueEmpty) queueEmpty.style.display = generation.length ? "none" : "";
+
+    const uploads = response.uploads || [];
+    uploadList.innerHTML = uploads.map((item) => {
+      const uploading = clipUploadsInProgress.has(item.clip_path);
+      const error = clipUploadErrors.get(item.clip_path) || item.last_error || "";
+      return `
+        <div class="clip-queue-row">
+          <strong>${esc(item.title || "Clip")}</strong>
+          <span>${esc(item.channel_name || "Clipping channel")}</span>
+          <span>${item.retry_after > Date.now() / 1000 ? "Retrying later" : `Upload: ${new Date(item.upload_at * 1000).toLocaleString()}`}</span>
+          <button class="btn btn-small clip-upload-now" data-path="${esc(item.clip_path)}" ${uploading ? "disabled" : ""}>${uploading ? "Uploading…" : "Upload now"}</button>
+          <span class="clip-upload-status small ${error ? "bad-text" : ""}" aria-live="polite">${uploading ? "Uploading to YouTube…" : esc(error)}</span>
+        </div>`;
+    }).join("");
+    if (uploadEmpty) uploadEmpty.style.display = uploads.length ? "none" : "";
+    uploadList.querySelectorAll(".clip-upload-now").forEach((button) => {
+      button.onclick = () => uploadClipNow(button.dataset.path, button);
+    });
+  }).catch((error) => {
+    if (queueEmpty) { queueEmpty.style.display = ""; queueEmpty.textContent = `Clipping queue unavailable: ${error.message}`; }
+  });
+}
+
+function renderClipLogs() {
+  const list = $("clipLogList");
+  const empty = $("clipLogEmpty");
+  if (!list) return;
+  API.get("/api/clipping/logs").then((response) => {
+    const logs = (response.logs || []).slice(-100).reverse();
+    list.innerHTML = logs.map((entry) => `
+      <div class="clip-log-row">
+        <time>${new Date(entry.time * 1000).toLocaleTimeString()}</time>
+        <span>${esc(entry.message || "")}</span>
+      </div>`).join("");
+    if (empty) empty.style.display = logs.length ? "none" : "";
+  }).catch((error) => {
+    if (empty) { empty.style.display = ""; empty.textContent = `Clipping log unavailable: ${error.message}`; }
   });
 }
 
@@ -2505,36 +2961,69 @@ function renderClipVideos() {
       const date = new Date(c.created_at * 1000).toLocaleDateString();
       const duration = Math.round(c.end - c.start);
       const source = (c.source_url || "").replace(/https?:\/\//, "").substring(0, 40);
-      const uploaded = c.uploaded ? "✅ Uploaded" : (c.scheduled_time ? "⏱ Scheduled" : "📦 Pending");
+      const uploading = clipUploadsInProgress.has(c.path);
+      const uploadError = clipUploadErrors.get(c.path) || "";
+      const uploaded = c.uploaded ? "✅ Uploaded" : (c.scheduled_time ? "⏱ Scheduled" : "📦 Ready");
       const scheduleTime = c.scheduled_time
         ? new Date(c.scheduled_time * 1000).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'})
         : "—";
       const actionBtn = c.uploaded
         ? (c.youtube_url ? `<a href="${esc(c.youtube_url)}" target="_blank" class="btn btn-small">▶</a>` : "✅")
-        : `<button class="btn btn-small" onclick="uploadClipNow('${c.path}')">⬆ Upload</button>`;
+        : `<button class="btn btn-small clip-video-upload" data-path="${esc(c.path)}" ${uploading ? "disabled" : ""}>${uploading ? "Uploading…" : "⬆ Upload"}</button><span class="clip-upload-status small ${uploadError ? "bad-text" : ""}" aria-live="polite">${uploading ? "Uploading to YouTube…" : esc(uploadError)}</span>`;
       return `
         <tr>
           <td>${date}</td>
           <td>${esc(c.title || "Clip")}</td>
           <td>${duration}s</td>
           <td class="muted small">${esc(source)}</td>
-          <td>${uploaded} ${c.scheduled_time ? '(' + scheduleTime + ')' : ''}</td>
+          <td>${c.scheduled_time ? scheduleTime : "—"}</td>
+          <td>${uploaded}</td>
           <td>${actionBtn}</td>
         </tr>
       `;
     }).join("");
+    rows.querySelectorAll(".clip-video-upload").forEach((button) => {
+      button.onclick = () => uploadClipNow(button.dataset.path, button);
+    });
   });
 }
 
 // Upload a clip now
-async function uploadClipNow(clipPath) {
-  if (!clipPath) return;
-  const res = await API.post("/api/clipping/upload", { clip_path: clipPath });
-  if (res.ok) {
-    flash($("clipMsg"), "✓ Clip uploaded!");
+async function uploadClipNow(clipPath, button = null) {
+  if (!clipPath || clipUploadsInProgress.has(clipPath)) return;
+  clipUploadsInProgress.add(clipPath);
+  clipUploadErrors.delete(clipPath);
+  const rowStatus = button?.closest(".clip-queue-row, tr")?.querySelector(".clip-upload-status");
+  const scheduleStatus = $("clipUploadMsg");
+  const originalText = button?.textContent || "⬆ Upload";
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Uploading…";
+  }
+  if (rowStatus) rowStatus.textContent = "Uploading to YouTube…";
+  if (scheduleStatus) flash(scheduleStatus, "Uploading clip to YouTube…", 0);
+
+  try {
+    const res = await API.post("/api/clipping/upload", { clip_path: clipPath });
+    if (!res.ok) throw new Error(res.error || "Upload failed");
+    clipUploadErrors.delete(clipPath);
+    if (rowStatus) rowStatus.textContent = "✓ Uploaded";
+    if (scheduleStatus) flash(scheduleStatus, "✓ Clip uploaded successfully.");
+  } catch (error) {
+    const message = error.message || "Upload failed";
+    clipUploadErrors.set(clipPath, message);
+    if (rowStatus) rowStatus.textContent = `✗ ${message}`;
+    if (scheduleStatus) flash(scheduleStatus, `✗ ${message}`, 0);
+  } finally {
+    clipUploadsInProgress.delete(clipPath);
+    if (button?.isConnected) {
+      button.disabled = false;
+      button.textContent = originalText;
+      button.title = clipUploadErrors.get(clipPath) || "";
+    }
     refreshStatus();
-  } else {
-    flash($("clipMsg"), `✗ ${res.error || "Upload failed"}`);
+    renderClipQueue();
+    renderClipVideos();
   }
 }
 
@@ -2543,7 +3032,9 @@ const _origRefreshAll = refreshAll;
 refreshAll = async () => {
   await _origRefreshAll();
   renderClipChannels(ST);
-  initClipBoxes();
+  renderClipCookies();
   renderClipJobs();
+  renderClipQueue();
+  renderClipLogs();
   renderClipVideos();
 };

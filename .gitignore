@@ -10,6 +10,14 @@ app/usage.json
 app/state*.json
 app/setup_done.json
 app/pending_uploads.json
+app/clip_jobs.json
+app/clip_queue.json
+app/clip_logs.json
+app/clip_pending_uploads.json
+app/youtube_cookies.txt
+app/youtube_cookies.txt.tmp
+app/clip_source_files/
+app/clip_source_uploads/
 app/progress_*.json
 app/server.env
 vps_login.txt

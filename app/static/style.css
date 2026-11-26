@@ -456,6 +456,15 @@ details.adv summary { cursor: pointer; font-size: 0.68rem; color: var(--muted); 
   height: 100%; background: var(--gold); border-radius: 2px;
   transition: width 0.5s ease;
 }
+.clip-job-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.clip-job-progress { height: 10px; margin-top: 8px; }
+.clip-job-message { margin: 8px 0 2px; }
+.clip-queue-row { display: grid; grid-template-columns: minmax(130px, 1fr) minmax(120px, 1fr) minmax(180px, 2fr) auto auto; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.clip-queue-row:last-child { border-bottom: 0; }
+@media (max-width: 700px) { .clip-queue-row { grid-template-columns: 1fr 1fr; } .clip-queue-row > :nth-child(3) { grid-column: 1 / -1; overflow-wrap: anywhere; } }
+.clip-log-list { max-height: 320px; overflow-y: auto; }
+.clip-log-row { display: grid; grid-template-columns: 90px 1fr; gap: 10px; padding: 5px 0; border-bottom: 1px solid var(--border); font: 0.72rem/1.5 monospace; }
+.clip-log-row time { color: var(--muted); }
 
 /* ---- daily quota summary table ---- */
 .quota-summary { width: 100%; border-collapse: collapse; font-size: 0.72rem; }
@@ -610,6 +619,26 @@ details.adv summary { cursor: pointer; font-size: 0.68rem; color: var(--muted); 
 .clip-url-box-grid .field select {
   padding: 0.3rem 0.4rem;
   font-size: 0.72rem;
+}
+.clip-source-upload {
+  display: grid;
+  gap: 0.25rem;
+  margin: 0.35rem 0 0.5rem;
+  font-size: 0.68rem;
+}
+.clip-source-upload .row {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-wrap: wrap;
+}
+.clip-source-upload input[type="file"] {
+  min-width: 220px;
+  flex: 1;
+  font-size: 0.68rem;
+}
+.clip-source-file-status {
+  overflow-wrap: anywhere;
 }
 .clip-url-box-actions {
   display: flex;
