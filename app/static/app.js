@@ -480,7 +480,7 @@ function channelStatusText(ch) {
 
 function renderChannels(s) {
   const shortsChannels = (s.channels || []).filter(ch => (ch.type || "shorts") === "shorts");
-  const sig = JSON.stringify(shortsChannels.map((c) => [c.id, c.connected, c.youtube, c.client_secret_file]));
+  const sig = JSON.stringify(shortsChannels.map((c) => [c.id, c.connected, c.youtube, c.client_secret_file, c.voice, c.voice_style]));
   const box = $("channelCards");
   if (sig === channelSig) {
     shortsChannels.forEach((ch) => {
@@ -494,11 +494,14 @@ function renderChannels(s) {
   const dailyOpts = s.daily_video_options || {};
   const scriptOpts = { "": "Use global setting", ...Object.fromEntries(s.script_providers.map((p) => [p, providerLabel(p)])) };
   const imageOpts = { "": "Use global setting", ...s.image_providers };
+  const voiceOpts = { "": "Use current default", ...(s.voice_options || {}) };
   shortsChannels.forEach((ch) => {
     const card = document.createElement("div");
     card.className = "ch-card";
     card.dataset.cid = ch.id;
     const nicheOptsSelected = options(s.niches, ch.niche || "mixed");
+    const channelVoiceOpts = { ...voiceOpts };
+    if (ch.voice && !channelVoiceOpts[ch.voice]) channelVoiceOpts[ch.voice] = `Saved voice — ${ch.voice}`;
     card.innerHTML = `
       <div class="ch-head">
         <input class="ch-name" type="text" value="${esc(ch.name)}" aria-label="Channel name">
@@ -513,6 +516,14 @@ function renderChannels(s) {
         <div class="field"><label>Language</label><select class="ch-language">${options(s.languages, ch.language)}</select></div>
         <div class="field"><label>Videos per day</label><select class="ch-daily">${options(dailyOpts, String(ch.daily_video_count || 1))}</select></div>
         <div class="field"><label>Video length</label><select class="ch-length">${options(s.length_options, ch.length || "long")}</select></div>
+        <div class="field"><label>Narration voice</label>
+          <select class="ch-voice">${options(channelVoiceOpts, ch.voice || "")}</select>
+          <p class="hint small">Choose a voice matching this channel's language.</p>
+        </div>
+        <div class="field"><label>Voice audio style</label>
+          <select class="ch-voice-style">${options(s.voice_styles || {}, ch.voice_style || "original")}</select>
+          <p class="hint small">Optional sound treatment for generated narration; this is not voice cloning.</p>
+        </div>
         <div class="field ${ch.youtube ? "" : "hidden"}"><label>YouTube visibility</label>
           <select class="ch-privacy">${options({ public: "Public", unlisted: "Unlisted", private: "Private" }, ch.privacy)}</select></div>
       </div>
@@ -694,6 +705,8 @@ function renderChannels(s) {
         image_provider: q(".ch-image").value,
         length: q(".ch-length").value,
         daily_video_count: parseInt(q(".ch-daily").value, 10) || 1,
+        voice: q(".ch-voice").value,
+        voice_style: q(".ch-voice-style").value,
         fb_page_id: fbPageVal,
       });
       flash(msg, res.ok ? "✓ Saved" : `✗ ${res.error}`);
@@ -859,36 +872,15 @@ function renderLongVideoChannels(s) {
   const dailyOpts = s.daily_video_options || {};
   const scriptOpts = { "": "Use global setting", ...Object.fromEntries(s.script_providers.map((p) => [p, providerLabel(p)])) };
   const imageOpts = { "": "Use global setting", ...s.image_providers };
-  const voiceOpts = [
-    { value: "", label: "Use channel default" },
-    { value: "en-US-ChristopherNeural", label: "English — Christopher (Male)" },
-    { value: "en-US-AriaNeural", label: "English — Aria (Female)" },
-    { value: "en-GB-RyanNeural", label: "English (UK) — Ryan (Male)" },
-    { value: "en-GB-SoniaNeural", label: "English (UK) — Sonia (Female)" },
-    { value: "bn-BD-PradeepNeural", label: "Bengali — Pradeep (Male)" },
-    { value: "bn-BD-NabanitaNeural", label: "Bengali — Nabanita (Female)" },
-    { value: "ro-RO-EmilNeural", label: "Romanian — Emil (Male)" },
-    { value: "ro-RO-AlinaNeural", label: "Romanian — Alina (Female)" },
-    { value: "hi-IN-MadhurNeural", label: "Hindi — Madhur (Male)" },
-    { value: "hi-IN-SwaraNeural", label: "Hindi — Swara (Female)" },
-    { value: "es-ES-AlvaroNeural", label: "Spanish — Alvaro (Male)" },
-    { value: "es-ES-ElviraNeural", label: "Spanish — Elvira (Female)" },
-    { value: "pt-BR-AntonioNeural", label: "Portuguese — Antonio (Male)" },
-    { value: "pt-BR-FranciscaNeural", label: "Portuguese — Francisca (Female)" },
-    { value: "fr-FR-HenriNeural", label: "French — Henri (Male)" },
-    { value: "de-DE-ConradNeural", label: "German — Conrad (Male)" },
-    { value: "de-DE-KatjaNeural", label: "German — Katja (Female)" },
-    { value: "ar-SA-HamedNeural", label: "Arabic — Hamed (Male)" },
-    { value: "ar-SA-ZariyahNeural", label: "Arabic — Zariyah (Female)" },
-    { value: "id-ID-ArdiNeural", label: "Indonesian — Ardi (Male)" },
-    { value: "id-ID-GadisNeural", label: "Indonesian — Gadis (Female)" },
-  ];
+  const voiceOpts = { "": "Use channel default", ...(s.voice_options || {}) };
   longChannels.forEach((ch) => {
     const card = document.createElement("div");
     card.className = "ch-card";
     card.dataset.cid = ch.id;
     const nicheOptsSelected = options(s.niches, ch.niche || "mixed");
-    const voiceOptsSelected = voiceOpts.map(v => `<option value="${v.value}" ${ch.voice === v.value ? "selected" : ""}>${v.label}</option>`).join("");
+    const channelVoiceOpts = { ...voiceOpts };
+    if (ch.voice && !channelVoiceOpts[ch.voice]) channelVoiceOpts[ch.voice] = `Saved voice — ${ch.voice}`;
+    const voiceOptsSelected = options(channelVoiceOpts, ch.voice || "");
     card.innerHTML = `
       <div class="ch-head">
         <input class="ch-name" type="text" value="${esc(ch.name)}" aria-label="Channel name">

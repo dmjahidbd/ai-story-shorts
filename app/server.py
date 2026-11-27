@@ -39,7 +39,8 @@ from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parent          # .../ai-story-shorts/app
 sys.path.insert(0, str(ROOT))
-from pipeline import LANG_NAMES, DEFAULT_MODELS, DEFAULT_IMAGE_MODELS, FFMPEG, load_config  # noqa: E402
+from pipeline import (LANG_NAMES, VOICE_OPTIONS, VOICE_ALIASES, VOICE_STYLE_FILTERS, DEFAULT_MODELS,
+                      DEFAULT_IMAGE_MODELS, FFMPEG, load_config)  # noqa: E402
 import render_backends  # noqa: E402
 
 OUT = ROOT / "output"
@@ -194,6 +195,7 @@ def test_provider_key(provider, key):
 CHANNEL_DEFAULTS = {
     "youtube": True, "enabled": True, "niche": "mixed", "custom_niche": "",
     "language": "en", "interval_minutes": 1440, "privacy": "public",
+    "voice": "", "voice_style": "original",
     "made_for_kids": False, "script_provider": "", "image_provider": "", "length": "long",
     "daily_video_count": 1,    # how many videos to generate per day
     "clip_duration": 60,
@@ -1324,6 +1326,16 @@ def status():
         "script_providers": SCRIPT_PROVIDERS,
         "image_providers": IMAGE_PROVIDERS,
         "languages": LANG_NAMES,
+        "voice_options": VOICE_OPTIONS,
+        "voice_styles": {
+            "original": "Original (no effect)",
+            "clear": "Clear speech",
+            "warm": "Warm",
+            "deeper": "Deeper",
+            "radio": "Radio",
+            "bright": "Bright",
+            "soft": "Soft",
+        },
         "niches": {"mixed": "Mixed rotation", **{k: k.replace("_", " ").title()
                                                   for k in c.get("niche_prompts", {})},
                    "custom": "Custom (describe it)"},
@@ -1441,6 +1453,8 @@ class ChannelSettings(BaseModel):
     niche: str = "mixed"
     custom_niche: str = ""
     language: str = "en"
+    voice: str = ""
+    voice_style: str = "original"
     interval_minutes: int = 1440
     privacy: str = "public"
     made_for_kids: bool = False
@@ -1505,6 +1519,10 @@ def update_channel(cid: str, s: ChannelSettings):
         return {"ok": False, "error": "daily video count must be at least 1"}
     if daily_count > 20:
         return {"ok": False, "error": "daily video count must be at most 20"}
+    if updates.get("voice") and updates["voice"] not in VOICE_OPTIONS and updates["voice"] not in VOICE_ALIASES:
+        return {"ok": False, "error": "unknown text-to-speech voice"}
+    if updates.get("voice_style", ch.get("voice_style", "original")) not in VOICE_STYLE_FILTERS:
+        return {"ok": False, "error": "unknown voice audio style"}
     clip_duration = updates.get("clip_duration", ch.get("clip_duration", 60))
     if clip_duration < 5 or clip_duration > 600:
         return {"ok": False, "error": "clip length must be between 5 and 600 seconds"}
@@ -2296,6 +2314,7 @@ def duplicate_channel(cid: str):
         "type": ch.get("type", "shorts"),  # preserve channel type
         "scenes": ch.get("scenes", 12),
         "voice": ch.get("voice", ""),
+        "voice_style": ch.get("voice_style", "original"),
         "custom_instruction": ch.get("custom_instruction", ""),
         "watermark_text": ch.get("watermark_text", ""),
         "thumbnail_file": ch.get("thumbnail_file", ""),

@@ -95,8 +95,98 @@ GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 LANG_VOICES = {"en": "en-US-ChristopherNeural", "bn": "bn-BD-PradeepNeural",
                "ro": "ro-RO-EmilNeural", "hi": "hi-IN-MadhurNeural",
                "es": "es-ES-AlvaroNeural", "pt": "pt-BR-AntonioNeural",
-               "fr": "fr-FR-HenriNeural", "de": "de-DE-ConradNeural",
+               "fr": "fr-FR-HenriNeural", "de": "de-DE-ChristophNeural",
                "ar": "ar-SA-HamedNeural", "id": "id-ID-ArdiNeural"}
+VOICE_ALIASES = {
+    "de-DE-ConradNeural": "de-DE-ChristophNeural",
+    "de-DE-KatjaNeural": "de-DE-TanjaNeural",
+}
+VOICE_OPTIONS = {
+    "en-US-AvaNeural": "English (US) — Ava (Female)",
+    "en-US-AndrewNeural": "English (US) — Andrew (Male)",
+    "en-US-EmmaNeural": "English (US) — Emma (Female)",
+    "en-US-BrianNeural": "English (US) — Brian (Male)",
+    "en-US-AnaNeural": "English (US) — Ana (Female)",
+    "en-US-AriaNeural": "English (US) — Aria (Female)",
+    "en-US-ChristopherNeural": "English (US) — Christopher (Male)",
+    "en-US-EricNeural": "English (US) — Eric (Male)",
+    "en-US-GuyNeural": "English (US) — Guy (Male)",
+    "en-US-JennyNeural": "English (US) — Jenny (Female)",
+    "en-US-MichelleNeural": "English (US) — Michelle (Female)",
+    "en-US-RogerNeural": "English (US) — Roger (Male)",
+    "en-US-SteffanNeural": "English (US) — Steffan (Male)",
+    "en-US-AvaMultilingualNeural": "English (US) — Ava Multilingual (Female)",
+    "en-US-AndrewMultilingualNeural": "English (US) — Andrew Multilingual (Male)",
+    "en-US-BrianMultilingualNeural": "English (US) — Brian Multilingual (Male)",
+    "en-US-EmmaMultilingualNeural": "English (US) — Emma Multilingual (Female)",
+    "en-GB-LibbyNeural": "English (UK) — Libby (Female)",
+    "en-GB-MaisieNeural": "English (UK) — Maisie (Female)",
+    "en-GB-RyanNeural": "English (UK) — Ryan (Male)",
+    "en-GB-SoniaNeural": "English (UK) — Sonia (Female)",
+    "en-GB-ThomasNeural": "English (UK) — Thomas (Male)",
+    "en-AU-NatashaNeural": "English (Australia) — Natasha (Female)",
+    "en-AU-WilliamMultilingualNeural": "English (Australia) — William Multilingual (Male)",
+    "en-IN-NeerjaNeural": "English (India) — Neerja (Female)",
+    "en-IN-PrabhatNeural": "English (India) — Prabhat (Male)",
+    "bn-BD-NabanitaNeural": "Bengali (Bangladesh) — Nabanita (Female)",
+    "bn-BD-PradeepNeural": "Bengali (Bangladesh) — Pradeep (Male)",
+    "bn-IN-BashkarNeural": "Bengali (India) — Bashkar (Male)",
+    "bn-IN-TanishaaNeural": "Bengali (India) — Tanishaa (Female)",
+    "hi-IN-MadhurNeural": "Hindi — Madhur (Male)",
+    "hi-IN-SwaraNeural": "Hindi — Swara (Female)",
+    "ro-RO-AlinaNeural": "Romanian — Alina (Female)",
+    "ro-RO-EmilNeural": "Romanian — Emil (Male)",
+    "es-ES-AlvaroNeural": "Spanish (Spain) — Alvaro (Male)",
+    "es-ES-ElviraNeural": "Spanish (Spain) — Elvira (Female)",
+    "es-ES-XimenaNeural": "Spanish — Ximena (Female)",
+    "es-MX-DaliaNeural": "Spanish (Mexico) — Dalia (Female)",
+    "es-MX-JorgeNeural": "Spanish (Mexico) — Jorge (Male)",
+    "pt-BR-AntonioNeural": "Portuguese (Brazil) — Antonio (Male)",
+    "pt-BR-FranciscaNeural": "Portuguese (Brazil) — Francisca (Female)",
+    "pt-BR-ThalitaMultilingualNeural": "Portuguese (Brazil) — Thalita Multilingual (Female)",
+    "fr-FR-DeniseNeural": "French — Denise (Female)",
+    "fr-FR-EloiseNeural": "French — Eloise (Female)",
+    "fr-FR-HenriNeural": "French — Henri (Male)",
+    "fr-FR-RemyMultilingualNeural": "French — Remy Multilingual (Male)",
+    "fr-FR-VivienneMultilingualNeural": "French — Vivienne Multilingual (Female)",
+    "de-DE-ChristophNeural": "German — Christoph (Male)",
+    "de-DE-TanjaNeural": "German — Tanja (Female)",
+    "ar-SA-HamedNeural": "Arabic (Saudi Arabia) — Hamed (Male)",
+    "ar-SA-ZariyahNeural": "Arabic (Saudi Arabia) — Zariyah (Female)",
+    "id-ID-ArdiNeural": "Indonesian — Ardi (Male)",
+    "id-ID-GadisNeural": "Indonesian — Gadis (Female)",
+    "it-IT-DiegoNeural": "Italian — Diego (Male)",
+    "it-IT-ElsaNeural": "Italian — Elsa (Female)",
+    "it-IT-IsabellaNeural": "Italian — Isabella (Female)",
+    "ja-JP-KeitaNeural": "Japanese — Keita (Male)",
+    "ja-JP-NanamiNeural": "Japanese — Nanami (Female)",
+    "ko-KR-InJoonNeural": "Korean — InJoon (Male)",
+    "ko-KR-SunHiNeural": "Korean — SunHi (Female)",
+    "ru-RU-DmitryNeural": "Russian — Dmitry (Male)",
+    "ru-RU-SvetlanaNeural": "Russian — Svetlana (Female)",
+    "ur-PK-AsadNeural": "Urdu (Pakistan) — Asad (Male)",
+    "ur-PK-UzmaNeural": "Urdu (Pakistan) — Uzma (Female)",
+    "nl-NL-ColetteNeural": "Dutch — Colette (Female)",
+    "nl-NL-FennaNeural": "Dutch — Fenna (Female)",
+    "nl-NL-MaartenNeural": "Dutch — Maarten (Male)",
+    "fil-PH-AngeloNeural": "Filipino — Angelo (Male)",
+    "fil-PH-BlessicaNeural": "Filipino — Blessica (Female)",
+    "th-TH-NiwatNeural": "Thai — Niwat (Male)",
+    "th-TH-PremwadeeNeural": "Thai — Premwadee (Female)",
+    "tr-TR-AhmetNeural": "Turkish — Ahmet (Male)",
+    "tr-TR-EmelNeural": "Turkish — Emel (Female)",
+    "vi-VN-HoaiMyNeural": "Vietnamese — HoaiMy (Female)",
+    "vi-VN-NamMinhNeural": "Vietnamese — NamMinh (Male)",
+}
+VOICE_STYLE_FILTERS = {
+    "original": "",
+    "clear": "highpass=f=90,lowpass=f=11000,acompressor=threshold=-18dB:ratio=2:attack=15:release=180",
+    "warm": "highpass=f=75,equalizer=f=180:t=q:w=1:g=2,equalizer=f=3500:t=q:w=1:g=-1.5",
+    "deeper": "asetrate=24000*0.94,aresample=24000,atempo=1.06382979",
+    "radio": "highpass=f=250,lowpass=f=4000,acompressor=threshold=-20dB:ratio=3:attack=10:release=100",
+    "bright": "highpass=f=100,equalizer=f=3500:t=q:w=1:g=2.5,acompressor=threshold=-18dB:ratio=2:attack=15:release=180",
+    "soft": "highpass=f=80,lowpass=f=8500,equalizer=f=3000:t=q:w=1:g=-1.5",
+}
 LANG_NAMES = {"en": "English", "bn": "Bengali", "ro": "Romanian", "hi": "Hindi",
               "es": "Spanish", "pt": "Portuguese", "fr": "French", "de": "German",
               "ar": "Arabic", "id": "Indonesian"}
@@ -1112,6 +1202,20 @@ def concat_videos(paths, out_path):
         "-c", "copy", str(out_path)])
 
 
+def apply_voice_audio_style(input_path, output_path, style):
+    """Apply an optional FFmpeg sound treatment to the generated narration."""
+    if style not in VOICE_STYLE_FILTERS:
+        raise ValueError(f"unknown voice audio style: {style}")
+    audio_filter = VOICE_STYLE_FILTERS[style]
+    if not audio_filter:
+        return Path(input_path)
+    output_path = Path(output_path)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    sh([FFMPEG, "-y", "-i", str(input_path), "-map", "0:a:0", "-vn",
+        "-af", audio_filter, "-c:a", "aac", "-b:a", "192k", str(output_path)])
+    return output_path
+
+
 def concat_audio(paths, gap, out_path):
     """Concat narration files with `gap` seconds of silence between them."""
     dur_total = 0.0
@@ -1229,6 +1333,10 @@ def apply_channel(cfg, channel_id):
     for k in ("language", "script_provider", "image_provider"):
         if channel.get(k):
             cfg[k] = channel[k]
+    if channel.get("voice"):
+        cfg["voice"] = VOICE_ALIASES.get(channel["voice"], channel["voice"])
+    cfg["voice_style"] = (channel.get("voice_style", "original")
+                           if channel.get("type", "shorts") == "shorts" else "original")
     length = channel.get("length") or cfg.get("video_length", "long")
     if length in LENGTHS:
         cfg["scene_count"], cfg["target_seconds"] = LENGTHS[length]
@@ -1420,7 +1528,12 @@ def main():
 
     voice_audio = out_dir / "voice_full.mp3"
     concat_audio(scene_mp3s, gap=GAP, out_path=voice_audio)
-    full_audio, music_used = add_music(cfg, voice_audio, out_dir / "audio_mix.m4a", sum(slots))
+    voice_style = cfg.get("voice_style", "original")
+    styled_voice = apply_voice_audio_style(
+        voice_audio, out_dir / "voice_styled.m4a", voice_style)
+    if voice_style != "original":
+        print(f"      voice audio style: {voice_style}")
+    full_audio, music_used = add_music(cfg, styled_voice, out_dir / "audio_mix.m4a", sum(slots))
     if music_used:
         print(f"      music: {music_used}")
 
@@ -1445,6 +1558,8 @@ def main():
         "channel_id": channel["id"] if channel else None,
         "channel_name": channel.get("name") if channel else None,
         "language": cfg.get("language", "en"),
+        "voice": voice,
+        "voice_style": voice_style,
         "image_sources": image_sources,
         "rendered_with": render_used,
         "music": music_used,
