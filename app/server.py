@@ -254,6 +254,10 @@ def normalize_clip_sources(sources):
             "source_file_id": source_file_id,
             "source_file_name": source_file_name,
             "num_clips": max(1, min(20, num_clips)),
+            "auto_reframe": source.get("auto_reframe") is True,
+            "voice_style": source.get("voice_style") if source.get("voice_style") in ("original", "clear", "warm", "deeper") else "original",
+            "music_track": str(source.get("music_track") or "").replace("\\", "/").rsplit("/", 1)[-1],
+            "transition_effect": source.get("transition_effect") if source.get("transition_effect") in ("none", "fade", "flash") else "none",
             "queued_key": str(source.get("queued_key") or ""),
         })
     return normalized
@@ -888,6 +892,13 @@ def music_tracks():
         return []
     return sorted(p.name for p in MUSIC_DIR.iterdir()
                   if p.suffix.lower() in (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac"))
+
+
+def _clip_music_path(track_name):
+    name = str(track_name or "").replace("\\", "/").rsplit("/", 1)[-1]
+    if not name or name not in music_tracks():
+        return None
+    return str(MUSIC_DIR / name)
 
 
 # ---------------------------------------------------------------- login
@@ -2927,7 +2938,7 @@ def _clip_source_storage_usage():
     return total
 
 
-def _save_uploaded_clip_source(channel_id, source_id, file_id, filename, num_clips):
+def _save_uploaded_clip_source(channel_id, source_id, file_id, filename, num_clips, effects=None):
     channels = load_channels()
     channel = next((item for item in channels if item.get("id") == channel_id), None)
     if not channel or channel.get("type") != "clipping":
@@ -2942,6 +2953,7 @@ def _save_uploaded_clip_source(channel_id, source_id, file_id, filename, num_cli
         "source_file_id": file_id,
         "source_file_name": filename,
         "num_clips": max(1, min(20, int(num_clips))),
+        **(effects or {}),
     })
     channel["clip_sources"] = normalize_clip_sources(sources)
     save_channels(channels)
@@ -3063,6 +3075,10 @@ class ClipJobIn(BaseModel):
     channel_id: str = ""       # target channel for upload
     source_id: str = ""
     upload_mode: str = "schedule"  # "save", "now", or "schedule"
+    auto_reframe: bool = False
+    voice_style: str = "original"
+    music_track: str = ""
+    transition_effect: str = "none"
 
 
 class ClipSourceUploadIn(BaseModel):
@@ -3257,12 +3273,18 @@ def _clip_source_key(channel_id, source):
                               str(source.get("url", "")),
                               str(source.get("source_file_id", "")),
                               str(source.get("num_clips", 5)),
-                              str(source.get("clip_duration", 60))))
+                              str(source.get("clip_duration", 60)),
+                              str(bool(source.get("auto_reframe", False))),
+                              str(source.get("voice_style", "original")),
+                              str(source.get("music_track", "")),
+                              str(source.get("transition_effect", "none"))))
     return hashlib.sha256(source_text.encode("utf-8")).hexdigest()
 
 
 def _create_clip_job(urls, num_clips, clip_duration, language, channel_id,
-                     upload_mode="schedule", source_id="", auto_source_key="", source_labels=None):
+                     upload_mode="schedule", source_id="", auto_source_key="", source_labels=None,
+                     auto_reframe=False, voice_style="original", music_track="",
+                     transition_effect="none"):
     job_id = uuid.uuid4().hex[:8]
     now = time.time()
     job_data = {
@@ -3277,6 +3299,10 @@ def _create_clip_job(urls, num_clips, clip_duration, language, channel_id,
         "source_id": source_id,
         "auto_source_key": auto_source_key,
         "upload_mode": upload_mode,
+        "auto_reframe": bool(auto_reframe),
+        "voice_style": voice_style,
+        "music_track": music_track,
+        "transition_effect": transition_effect,
         "status": "queued",
         "message": "Waiting in the clipping queue",
         "progress_percent": 0,
@@ -3366,7 +3392,9 @@ def queue_saved_clip_sources_once():
             job = _create_clip_job(
                 [source_ref], source["num_clips"], clip_duration, "",
                 channel["id"], "schedule", source["id"], source_key,
-                [_clip_source_label(source)],
+                [_clip_source_label(source)], source.get("auto_reframe", False),
+                source.get("voice_style", "original"), source.get("music_track", ""),
+                source.get("transition_effect", "none"),
             )
             jobs[job["id"]] = job
             known_sources.add(source_key)
@@ -3390,6 +3418,7 @@ def _clip_worker(job_id, urls, num_clips, clip_duration, language, channel_id, j
             "analyzing": 55,
             "analyzed": 65,
             "clipping": 65,
+            "reframing": 65,
             "done": 100,
         }
 
@@ -3448,12 +3477,19 @@ def _clip_worker(job_id, urls, num_clips, clip_duration, language, channel_id, j
                          clip_current, clip_total, stage_percent)
 
             try:
+                music_path = _clip_music_path(job_data.get("music_track", ""))
+                if job_data.get("music_track") and not music_path:
+                    raise RuntimeError("The selected clipping music track was removed from the music library")
                 clips = process_video(
                     source_input, output_dir, num_clips, clip_duration,
                     language or None,
                     llm_json=lambda prompt, check=None: pipeline_llm_json(cfg, prompt, check=check),
                     progress_cb=video_progress,
                     cookies_file=str(CLIP_COOKIES_FILE) if CLIP_COOKIES_FILE.is_file() else None,
+                    auto_reframe=job_data.get("auto_reframe", False),
+                    voice_style=job_data.get("voice_style", "original"),
+                    music_path=music_path,
+                    transition_effect=job_data.get("transition_effect", "none"),
                 )
                 for c in clips:
                     c["source_url"] = source_label
@@ -3664,9 +3700,6 @@ def _upload_single_clip(channel_id, ci):
         raise RuntimeError("target channel is not a clipping channel")
     if not is_connected(ch):
         raise RuntimeError("YouTube is not connected for this clipping channel")
-    yt = get_youtube(ch)
-    if not yt:
-        raise RuntimeError("could not create YouTube client for this clipping channel")
 
     title = ci.get("title", "Clip")[:100]
     video_path = ci["path"]
@@ -3674,7 +3707,12 @@ def _upload_single_clip(channel_id, ci):
         raise RuntimeError("clipped video file is missing")
 
     # Upload to YouTube
-    vid = yt.upload(video_path, title, title, "shorts", ch.get("privacy", "public"), ch.get("made_for_kids", False))
+    from youtube import upload_video
+    vid = upload_video(
+        video_path, title, title, ["shorts"], token_file=ch["token_file"],
+        privacy=ch.get("privacy", "public"),
+        made_for_kids=ch.get("made_for_kids", False),
+    )
     if not vid:
         raise RuntimeError("YouTube did not return an upload ID")
     ci["uploaded"] = True
@@ -3788,6 +3826,13 @@ def start_clipping(job: ClipJobIn):
         return {"ok": False, "error": "clip length must be between 5 and 600 seconds"}
     if job.upload_mode not in ("save", "now", "schedule"):
         return {"ok": False, "error": "unknown clipping upload mode"}
+    if job.voice_style not in ("original", "clear", "warm", "deeper"):
+        return {"ok": False, "error": "unknown clipping voice style"}
+    if job.transition_effect not in ("none", "fade", "flash"):
+        return {"ok": False, "error": "unknown clipping transition effect"}
+    music_track = job.music_track.replace("\\", "/").rsplit("/", 1)[-1]
+    if job.music_track and not _clip_music_path(music_track):
+        return {"ok": False, "error": "selected music track is not in the uploaded music library"}
     from urllib.parse import urlparse
     if not source_file_id:
         for url in urls:
@@ -3800,7 +3845,9 @@ def start_clipping(job: ClipJobIn):
     source_key = _clip_source_key(job.channel_id, {
         "id": job.source_id, "url": "" if source_file_id else urls[0],
         "source_file_id": source_file_id, "num_clips": job.num_clips,
-        "clip_duration": job.clip_duration,
+        "clip_duration": job.clip_duration, "auto_reframe": job.auto_reframe,
+        "voice_style": job.voice_style, "music_track": music_track,
+        "transition_effect": job.transition_effect,
     }) if job.channel_id and job.source_id and len(urls) == 1 else ""
     if source_key:
         active = next((saved for saved in load_clip_jobs().values()
@@ -3812,11 +3859,18 @@ def start_clipping(job: ClipJobIn):
     created = _create_clip_job(
         urls, job.num_clips, job.clip_duration, job.language, job.channel_id,
         job.upload_mode, job.source_id, source_key, source_labels,
+        job.auto_reframe, job.voice_style, music_track, job.transition_effect,
     )
     if source_file_id and job.channel_id and job.source_id:
         _save_uploaded_clip_source(
             job.channel_id, job.source_id, source_file_id,
             source_labels[0], job.num_clips,
+            {
+                "auto_reframe": job.auto_reframe,
+                "voice_style": job.voice_style,
+                "music_track": music_track,
+                "transition_effect": job.transition_effect,
+            },
         )
     return {"ok": True, "job_id": created["id"], "url_count": len(urls), "queued": True}
 
@@ -3911,6 +3965,8 @@ def generate_clipping_channel(request_data: ClipGenerateIn):
         created = _create_clip_job(
             [source_ref], source["num_clips"], clip_duration, "", channel["id"],
             "schedule", source["id"], source_key, [_clip_source_label(source)],
+            source.get("auto_reframe", False), source.get("voice_style", "original"),
+            source.get("music_track", ""), source.get("transition_effect", "none"),
         )
         queued.append(created["id"])
         jobs[created["id"]] = created
@@ -3990,6 +4046,8 @@ def retry_clipping_job(job_id: str):
             failed_job.get("channel_id", ""), upload_mode,
             failed_job.get("source_id", ""), failed_job.get("auto_source_key", ""),
             failed_job.get("source_labels", urls),
+            failed_job.get("auto_reframe", False), failed_job.get("voice_style", "original"),
+            failed_job.get("music_track", ""), failed_job.get("transition_effect", "none"),
         )
 
         def link_retry(saved_jobs):

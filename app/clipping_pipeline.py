@@ -335,34 +335,178 @@ def _heuristic_highlights(segments: list, num_clips: int, clip_duration: int) ->
 # FFmpeg: Clip and format as vertical video
 # ---------------------------------------------------------------------------
 
+def _detect_face_center(input_path: str, start: float, end: float):
+    """Return the median center of detected faces in the clip, or None."""
+    try:
+        import cv2
+    except ImportError as error:
+        raise RuntimeError(
+            "Auto-reframe requires opencv-python-headless. Install the project requirements and retry."
+        ) from error
+
+    capture = cv2.VideoCapture(input_path)
+    if not capture.isOpened():
+        capture.release()
+        raise RuntimeError("Auto-reframe could not open the source video for face detection")
+    cascade = cv2.CascadeClassifier(
+        str(Path(cv2.data.haarcascades) / "haarcascade_frontalface_default.xml")
+    )
+    if cascade.empty():
+        capture.release()
+        raise RuntimeError("Auto-reframe face detector could not be loaded")
+
+    width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+    height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+    duration = max(0.0, end - start)
+    sample_count = min(15, max(3, int(duration / 3) + 1))
+    centers = []
+    try:
+        for sample in range(sample_count):
+            timestamp = start + duration * sample / max(1, sample_count - 1)
+            capture.set(cv2.CAP_PROP_POS_MSEC, timestamp * 1000)
+            ok, frame = capture.read()
+            if not ok:
+                continue
+            frame_height, frame_width = frame.shape[:2]
+            shrink = min(1.0, 640 / max(frame_width, frame_height))
+            if shrink < 1:
+                frame = cv2.resize(frame, (int(frame_width * shrink), int(frame_height * shrink)))
+            gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+            faces = cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(24, 24))
+            if not len(faces):
+                continue
+            x, y, face_width, face_height = max(faces, key=lambda face: face[2] * face[3])
+            centers.append(((x + face_width / 2) / shrink, (y + face_height / 2) / shrink))
+    finally:
+        capture.release()
+
+    if not centers:
+        return None
+    from statistics import median
+    return median(point[0] for point in centers), median(point[1] for point in centers)
+
+
+def _crop_geometry(width: int, height: int, center=None):
+    """Calculate an even-sized 9:16 crop, centered on a detected subject when supplied."""
+    target_ratio = 9 / 16
+    if width / height > target_ratio:
+        crop_height = height
+        crop_width = min(width, int(height * target_ratio))
+    else:
+        crop_width = width
+        crop_height = min(height, int(width / target_ratio))
+    crop_width -= crop_width % 2
+    crop_height -= crop_height % 2
+    center_x, center_y = center or (width / 2, height / 2)
+    x = max(0, min(width - crop_width, int(center_x - crop_width / 2)))
+    y = max(0, min(height - crop_height, int(center_y - crop_height / 2)))
+    x -= x % 2
+    y -= y % 2
+    return crop_width, crop_height, x, y
+
+
+def _transition_filters(effect: str, duration: float):
+    if effect not in ("fade", "flash") or duration <= 0:
+        return []
+    fade_duration = min(0.4 if effect == "fade" else 0.2, duration / 2)
+    color = ":color=white" if effect == "flash" else ""
+    return [
+        f"fade=t=in:st=0:d={fade_duration:.3f}{color}",
+        f"fade=t=out:st={max(0, duration - fade_duration):.3f}:d={fade_duration:.3f}{color}",
+    ]
+
+
+def _voice_filter(style: str):
+    filters = {
+        "clear": "highpass=f=90,lowpass=f=12000,acompressor=threshold=-18dB:ratio=2:attack=15:release=180",
+        "warm": "highpass=f=75,equalizer=f=180:t=q:w=1:g=2,equalizer=f=3500:t=q:w=1:g=-1.5",
+        "deeper": "asetrate=44100*0.94,aresample=44100,atempo=1.06382979",
+    }
+    return filters.get(style, "anull")
+
+
 def clip_video(input_path: str, start: float, end: float, output_path: str,
-               add_captions: bool = False, caption_text: str = None) -> str:
+               add_captions: bool = False, caption_text: str = None,
+               auto_reframe: bool = False, voice_style: str = "original",
+               music_path: str = None, transition_effect: str = "none",
+               progress_cb=None) -> str:
     """
-    Clip a segment from the input video and format as vertical (9:16).
+    Clip a segment, optionally reframe the speaker, treat the source audio,
+    mix a local music track, and add a clip-boundary transition.
     Returns the output file path.
     """
-    duration = end - start
+    duration = max(0.1, end - start)
     os.makedirs(os.path.dirname(output_path), exist_ok=True)
 
-    # Build FFmpeg command
-    # 1. Clip the segment
-    # 2. Scale to vertical (9:16) — crop center and scale
-    # 3. Add captions if requested
+    video_filters = []
+    if auto_reframe:
+        if progress_cb:
+            progress_cb("reframing", "Detecting the main face for auto-reframe...")
+        try:
+            import cv2
+        except ImportError as error:
+            raise RuntimeError(
+                "Auto-reframe requires opencv-python-headless. Install the project requirements and retry."
+            ) from error
+        capture = cv2.VideoCapture(input_path)
+        width = int(capture.get(cv2.CAP_PROP_FRAME_WIDTH))
+        height = int(capture.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        capture.release()
+        if width <= 0 or height <= 0:
+            raise RuntimeError("Auto-reframe could not read the source video dimensions")
+        center = _detect_face_center(input_path, start, end)
+        crop_width, crop_height, crop_x, crop_y = _crop_geometry(width, height, center)
+        video_filters.append(f"crop={crop_width}:{crop_height}:{crop_x}:{crop_y}")
+        if progress_cb:
+            detail = "Face detected; framing toward the speaker." if center else "No face detected; using a centered crop."
+            progress_cb("reframing", detail)
+        video_filters.append("scale=1080:1920")
+    else:
+        video_filters.append(
+            "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920"
+        )
+    video_filters.extend(["setsar=1", "setpts=PTS-STARTPTS"])
+    video_filters.extend(_transition_filters(transition_effect, duration))
+
     cmd = [
         "ffmpeg", "-y",
         "-ss", str(start),
         "-i", input_path,
-        "-t", str(duration),
-        # Video filter: crop center, scale to 1080x1920
-        "-vf", "scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,setsar=1,setpts=PTS-STARTPTS",
-        "-c:v", "libx264",
-        "-preset", "fast",
-        "-crf", "23",
-        "-c:a", "aac",
-        "-b:a", "128k",
-        "-movflags", "+faststart",
-        output_path,
     ]
+    if music_path:
+        cmd.extend(["-stream_loop", "-1", "-i", music_path])
+    cmd.extend([
+        "-t", f"{duration:.3f}",
+        "-vf", ",".join(video_filters),
+        "-map", "0:v:0",
+        "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+        "-c:a", "aac", "-b:a", "128k",
+    ])
+
+    voice_filter = _voice_filter(voice_style)
+    audio_transition = "fade" if transition_effect in ("fade", "flash") else "none"
+    audio_fades = [value.replace("fade=", "afade=")
+                   for value in _transition_filters(audio_transition, duration)]
+    if music_path:
+        audio_chain = ",".join([voice_filter, "aformat=sample_rates=44100:channel_layouts=stereo"])
+        final_audio = ",".join(audio_fades + ["alimiter=limit=0.95"])
+        if final_audio:
+            final_audio = "," + final_audio
+        graph = (
+            f"[0:a]{audio_chain},asplit=2[voice][side];"
+            f"[1:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+            f"atrim=duration={duration:.3f},volume=0.16[music];"
+            f"[music][side]sidechaincompress=threshold=0.03:ratio=5:attack=25:release=350[ducked];"
+            f"[voice][ducked]amix=inputs=2:duration=first:normalize=0{final_audio}[aout]"
+        )
+        cmd.extend(["-filter_complex", graph, "-map", "[aout]"])
+    else:
+        cmd.extend(["-map", "0:a?"])
+        audio_filters = [] if voice_style == "original" else [voice_filter]
+        audio_filters.extend(audio_fades)
+        if audio_filters:
+            cmd.extend(["-af", ",".join(audio_filters)])
+    cmd.extend(["-movflags", "+faststart", output_path])
 
     result = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
     if result.returncode != 0:
@@ -377,7 +521,9 @@ def clip_video(input_path: str, start: float, end: float, output_path: str,
 
 def process_video(url: str, output_dir: str, num_clips: int = 5,
                   clip_duration: int = 60, language: str = None,
-                  llm_json=None, progress_cb=None, cookies_file=None) -> list:
+                  llm_json=None, progress_cb=None, cookies_file=None,
+                  auto_reframe: bool = False, voice_style: str = "original",
+                  music_path: str = None, transition_effect: str = "none") -> list:
     """
     Full clipping pipeline:
     1. Download video
@@ -429,7 +575,12 @@ def process_video(url: str, output_dir: str, num_clips: int = 5,
         if progress_cb:
             progress_cb("clipping", f"Clipping: {hl['title'][:50]}...",
                         clip_current=i + 1, clip_total=len(highlights))
-        clip_video(video_path, hl["start"], hl["end"], clip_path)
+        clip_video(
+            video_path, hl["start"], hl["end"], clip_path,
+            auto_reframe=auto_reframe, voice_style=voice_style,
+            music_path=music_path, transition_effect=transition_effect,
+            progress_cb=progress_cb,
+        )
         clips.append({
             "path": clip_path,
             "title": hl["title"],

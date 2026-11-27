@@ -202,6 +202,7 @@ class ClippingPipelineTests(unittest.TestCase):
                  patch.object(clipping_pipeline, "transcribe_video", return_value=segments):
                 clips = clipping_pipeline.process_video(
                     "https://example.com/test", temp_dir, num_clips=1, clip_duration=5,
+                    auto_reframe=True,
                 )
 
             self.assertEqual(len(clips), 1)
@@ -224,13 +225,87 @@ class ClippingPipelineTests(unittest.TestCase):
             self.assertIn("crop=1080:1920", video_filter)
             self.assertNotIn("iw*2", video_filter)
 
+    def test_auto_reframe_crop_tracks_face_position_and_stays_inside_frame(self):
+        center = clipping_pipeline._crop_geometry(1920, 1080)
+        left = clipping_pipeline._crop_geometry(1920, 1080, (200, 540))
+        right = clipping_pipeline._crop_geometry(1920, 1080, (1700, 540))
+
+        self.assertEqual(center[:2], left[:2])
+        self.assertEqual(center[:2], right[:2])
+        self.assertLess(left[2], center[2])
+        self.assertGreater(right[2], center[2])
+        self.assertGreaterEqual(left[2], 0)
+        self.assertLessEqual(right[2] + right[0], 1920)
+
+    def test_clip_video_builds_auto_reframe_voice_music_and_transition_filters(self):
+        fake_cv2 = __import__("types").ModuleType("cv2")
+        fake_cv2.CAP_PROP_FRAME_WIDTH = 3
+        fake_cv2.CAP_PROP_FRAME_HEIGHT = 4
+        fake_cv2.VideoCapture = lambda _path: SimpleNamespace(
+            get=lambda prop: 1920 if prop == fake_cv2.CAP_PROP_FRAME_WIDTH else 1080,
+            release=lambda: None,
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            input_path = Path(temp_dir) / "source.mp4"
+            music_path = Path(temp_dir) / "music.mp3"
+            output_path = Path(temp_dir) / "clip.mp4"
+            input_path.touch()
+            music_path.touch()
+            with patch.dict(sys.modules, {"cv2": fake_cv2}), \
+                 patch.object(clipping_pipeline, "_detect_face_center", return_value=(200, 540)), \
+                 patch.object(clipping_pipeline.subprocess, "run",
+                              return_value=SimpleNamespace(returncode=0, stderr="")) as run:
+                clipping_pipeline.clip_video(
+                    str(input_path), 0, 10, str(output_path), auto_reframe=True,
+                    voice_style="clear", music_path=str(music_path), transition_effect="flash",
+                )
+
+        command = run.call_args.args[0]
+        video_filter = command[command.index("-vf") + 1]
+        audio_graph = command[command.index("-filter_complex") + 1]
+        self.assertIn("crop=606:1080:0:0", video_filter)
+        self.assertIn("fade=t=in", video_filter)
+        self.assertIn("color=white", video_filter)
+        self.assertIn("sidechaincompress", audio_graph)
+        self.assertIn("amix=inputs=2", audio_graph)
+        self.assertIn("highpass=f=90", audio_graph)
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "FFmpeg is required for the effects smoke test")
+    def test_clip_video_renders_music_voice_treatment_and_fade(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source_path = Path(temp_dir) / "source.mp4"
+            music_path = Path(temp_dir) / "music.wav"
+            output_path = Path(temp_dir) / "clip.mp4"
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                "color=c=blue:s=640x360:d=3", "-f", "lavfi", "-i",
+                "sine=frequency=440:duration=3", "-shortest", "-c:v", "libx264",
+                "-pix_fmt", "yuv420p", "-c:a", "aac", str(source_path),
+            ], check=True, capture_output=True)
+            subprocess.run([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                "sine=frequency=220:duration=2", "-c:a", "pcm_s16le", str(music_path),
+            ], check=True, capture_output=True)
+
+            result = clipping_pipeline.clip_video(
+                str(source_path), 0, 2, str(output_path), voice_style="clear",
+                music_path=str(music_path), transition_effect="flash",
+            )
+            self.assertEqual(result, str(output_path))
+            self.assertTrue(output_path.is_file())
+            self.assertGreater(output_path.stat().st_size, 0)
+
     def test_worker_persists_progress_and_completed_clips(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             jobs_file = Path(temp_dir) / "clip_jobs.json"
             job = {"id": "test-job", "status": "starting", "clips": []}
 
+            job.update({"auto_reframe": True, "voice_style": "warm", "transition_effect": "flash"})
+            process_options = []
+
             def fake_process_video(url, output_dir, num_clips, clip_duration, language,
-                                   llm_json=None, progress_cb=None, cookies_file=None):
+                                   llm_json=None, progress_cb=None, cookies_file=None, **options):
+                process_options.append(options)
                 progress_cb("transcribing", "Transcribing audio...")
                 progress_cb("clipping", "Clipping clip 2", clip_current=2, clip_total=5)
                 return [{"path": "/tmp/clip.mp4", "title": "Test clip",
@@ -261,6 +336,9 @@ class ClippingPipelineTests(unittest.TestCase):
                 self.assertEqual(saved_job["message"], "Created 1 clips from 1 video(s)")
                 self.assertEqual(len(saved_job["clips"]), 1)
                 self.assertEqual(saved_job["clips"][0]["path"], "/tmp/clip.mp4")
+                self.assertEqual(process_options[0]["auto_reframe"], True)
+                self.assertEqual(process_options[0]["voice_style"], "warm")
+                self.assertEqual(process_options[0]["transition_effect"], "flash")
 
     def test_restart_marks_active_clipping_jobs_interrupted(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -311,6 +389,25 @@ class ClippingPipelineTests(unittest.TestCase):
             self.assertEqual(jobs[response["job_id"]]["status"], "queued")
             self.assertEqual(queue, [response["job_id"]])
             thread.assert_not_called()
+
+    def test_clipping_job_saves_selected_effect_settings(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            with patch.object(server, "CLIP_JOBS_FILE", Path(temp_dir) / "jobs.json"), \
+                 patch.object(server, "CLIP_QUEUE_FILE", Path(temp_dir) / "queue.json"), \
+                 patch.object(server, "music_tracks", return_value=["royalty-free.mp3"]), \
+                 patch.object(server.threading, "Thread"):
+                response = server.start_clipping(server.ClipJobIn(
+                    urls=["https://example.com/video"], upload_mode="save",
+                    auto_reframe=True, voice_style="warm", music_track="royalty-free.mp3",
+                    transition_effect="flash",
+                ))
+                saved_job = server.load_clip_jobs()[response["job_id"]]
+
+        self.assertTrue(response["ok"])
+        self.assertTrue(saved_job["auto_reframe"])
+        self.assertEqual(saved_job["voice_style"], "warm")
+        self.assertEqual(saved_job["music_track"], "royalty-free.mp3")
+        self.assertEqual(saved_job["transition_effect"], "flash")
 
     def test_uploaded_clip_source_is_saved_and_queued_without_a_url(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -521,14 +618,17 @@ class ClippingPipelineTests(unittest.TestCase):
             channels_file = Path(temp_dir) / "channels.json"
             channels_file.write_text(json.dumps([
                 {"id": "clip-1", "name": "Clips", "type": "clipping", "enabled": True,
-                 "clip_duration": 60, "clip_sources": [{"id": "source-1",
-                   "url": "https://example.com/video", "num_clips": 4}]}
+                  "clip_duration": 60, "clip_sources": [{"id": "source-1",
+                    "url": "https://example.com/video", "num_clips": 4,
+                    "auto_reframe": True, "voice_style": "clear",
+                    "music_track": "royalty-free.mp3", "transition_effect": "fade"}]}
             ]))
             jobs_file = Path(temp_dir) / "clip_jobs.json"
             queue_file = Path(temp_dir) / "clip_queue.json"
             with patch.object(server, "CHANNELS_FILE", channels_file), \
                  patch.object(server, "CLIP_JOBS_FILE", jobs_file), \
-                 patch.object(server, "CLIP_QUEUE_FILE", queue_file):
+                 patch.object(server, "CLIP_QUEUE_FILE", queue_file), \
+                 patch.object(server, "music_tracks", return_value=["royalty-free.mp3"]):
                 self.assertEqual(server.queue_saved_clip_sources_once(), 1)
                 self.assertEqual(server.queue_saved_clip_sources_once(), 0)
                 saved_channels = server.load_channels()
@@ -538,6 +638,10 @@ class ClippingPipelineTests(unittest.TestCase):
             self.assertEqual(len(queue), 1)
             self.assertEqual(len(saved_jobs), 1)
             self.assertEqual(saved_jobs[queue[0]]["status"], "queued")
+            self.assertTrue(saved_jobs[queue[0]]["auto_reframe"])
+            self.assertEqual(saved_jobs[queue[0]]["voice_style"], "clear")
+            self.assertEqual(saved_jobs[queue[0]]["music_track"], "royalty-free.mp3")
+            self.assertEqual(saved_jobs[queue[0]]["transition_effect"], "fade")
             self.assertTrue(saved_channels[0]["clip_sources"][0]["queued_key"])
 
     def test_scheduled_clips_use_separate_upload_queue(self):
@@ -566,6 +670,44 @@ class ClippingPipelineTests(unittest.TestCase):
             self.assertTrue(all(clip["scheduled_time"] for clip in clips))
             upload_times = sorted(clip["scheduled_time"] for clip in clips)
             self.assertGreaterEqual(upload_times[1] - upload_times[0], (17 * 60 * 60 / 24) * 0.9)
+
+    def test_upload_single_clip_uses_existing_youtube_upload_helper(self):
+        upload_calls = []
+
+        def fake_upload_video(*args, **kwargs):
+            upload_calls.append((args, kwargs))
+            return "youtube-video-id"
+
+        channel = {
+            "id": "clip-1", "name": "Clips", "type": "clipping",
+            "token_file": "token_clip-1.json", "privacy": "unlisted",
+            "made_for_kids": False,
+        }
+        clip = {"path": "unused.mp4", "title": "Test clip"}
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            video_path = Path(temp_dir) / "clip.mp4"
+            video_path.write_bytes(b"video")
+            clip["path"] = str(video_path)
+            fake_youtube = __import__("types").SimpleNamespace(upload_video=fake_upload_video)
+            with patch.dict(sys.modules, {"youtube": fake_youtube}), \
+                 patch.object(server, "get_channel", return_value=channel), \
+                 patch.object(server, "is_connected", return_value=True), \
+                 patch.object(server, "_post_clip_to_social"), \
+                 patch.object(server, "_update_clip_jobs", side_effect=lambda update: update({})), \
+                 patch.object(server, "_clip_log"):
+                result = server._upload_single_clip("clip-1", clip)
+
+        self.assertEqual(result, "youtube-video-id")
+        self.assertEqual(len(upload_calls), 1)
+        args, kwargs = upload_calls[0]
+        self.assertEqual(args, (str(video_path), "Test clip", "Test clip", ["shorts"]))
+        self.assertEqual(kwargs, {
+            "token_file": "token_clip-1.json",
+            "privacy": "unlisted",
+            "made_for_kids": False,
+        })
+        self.assertTrue(clip["uploaded"])
 
 
 if __name__ == "__main__":

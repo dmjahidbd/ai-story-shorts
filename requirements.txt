@@ -12,3 +12,4 @@ google-auth-httplib2
 faster-whisper
 av>=11,<19
 yt-dlp[default]
+opencv-python-headless>=4.8,<5

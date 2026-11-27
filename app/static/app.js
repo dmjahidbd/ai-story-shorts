@@ -2233,7 +2233,11 @@ function renderMusic(tracks) {
     li.innerHTML = `<span class="mono">${esc(t)}</span>`;
     const del = document.createElement("button");
     del.className = "btn btn-small btn-danger"; del.textContent = "Remove";
-    del.onclick = async () => { const r = await API.del(`/api/music/${encodeURIComponent(t)}`); renderMusic(r.tracks || []); };
+    del.onclick = async () => {
+      const r = await API.del(`/api/music/${encodeURIComponent(t)}`);
+      renderMusic(r.tracks || []);
+      refreshClipMusicTracks();
+    };
     li.appendChild(del); ul.appendChild(li);
   });
 }
@@ -2245,6 +2249,7 @@ $("musicUpload").onclick = async () => {
     const r = await fetch("/api/music", { method: "POST", headers: { "X-Filename": encodeURIComponent(f.name) }, body: f }).then(_json);
     if (!r.ok) { flash($("musicMsg"), `✗ ${f.name}: ${r.error}`, 8000); return; }
     renderMusic(r.tracks);
+    refreshClipMusicTracks();
   }
   $("musicFile").value = "";
   flash($("musicMsg"), "✓ Uploaded");
@@ -2253,6 +2258,28 @@ $("musicUpload").onclick = async () => {
 /* ============ CLIPPING STORY ============ */
 
 let clipChannelSig = "";
+let clipMusicTracks = [];
+
+function renderClipMusicOptions() {
+  document.querySelectorAll(".clip-music-track").forEach((select) => {
+    const selected = select.dataset.selected || select.value;
+    select.innerHTML = `<option value="">No background music</option>${clipMusicTracks.map((track) =>
+      `<option value="${esc(track)}">${esc(track)}</option>`).join("")}`;
+    select.value = clipMusicTracks.includes(selected) ? selected : "";
+    select.dataset.selected = select.value;
+  });
+}
+
+async function refreshClipMusicTracks() {
+  try {
+    const response = await API.get("/api/music");
+    clipMusicTracks = response.tracks || [];
+    renderClipMusicOptions();
+  } catch (error) {
+    console.warn("Could not load music tracks for clipping:", error.message);
+  }
+}
+refreshClipMusicTracks();
 
 function renderClipChannels(s) {
   const clipChannels = (s.channels || []).filter(ch => ch.type === "clipping");
@@ -2430,6 +2457,10 @@ function renderClipChannels(s) {
         source_file_name: linkBox.querySelector(".clip-url-input").value.trim()
           ? "" : (linkBox.dataset.sourceFileName || ""),
         num_clips: parseInt(linkBox.querySelector(".clip-count-input").value, 10) || 5,
+        auto_reframe: linkBox.querySelector(".clip-auto-reframe").checked,
+        voice_style: linkBox.querySelector(".clip-voice-style").value,
+        music_track: linkBox.querySelector(".clip-music-track").value,
+        transition_effect: linkBox.querySelector(".clip-transition-effect").value,
       }));
       const fbPageId = fbPageSelect?.value || "";
       const res = await API.post(`/api/channels/${ch.id}`, {
@@ -2639,12 +2670,44 @@ function createClipBox(channelId, source = {}, defaultDuration = 60) {
         <label>Clips to extract</label>
         <input type="number" min="1" max="20" value="${Number(source.num_clips || 5)}" class="clip-count-input">
       </div>
+      <div class="field">
+        <label>Framing</label>
+        <label class="check"><input type="checkbox" class="clip-auto-reframe" ${source.auto_reframe === true || !Object.prototype.hasOwnProperty.call(source, "auto_reframe") ? "checked" : ""}> Auto-frame face</label>
+      </div>
+      <div class="field">
+        <label>Voice treatment</label>
+        <select class="clip-voice-style">
+          <option value="original" ${source.voice_style === "clear" || source.voice_style === "warm" || source.voice_style === "deeper" ? "" : "selected"}>Original</option>
+          <option value="clear" ${source.voice_style === "clear" ? "selected" : ""}>Clear speech</option>
+          <option value="warm" ${source.voice_style === "warm" ? "selected" : ""}>Warm</option>
+          <option value="deeper" ${source.voice_style === "deeper" ? "selected" : ""}>Slightly deeper</option>
+        </select>
+      </div>
+      <div class="field">
+        <label>Background music</label>
+        <select class="clip-music-track" data-selected="${esc(source.music_track || "")}">
+          <option value="">No background music</option>
+          ${clipMusicTracks.map((track) => `<option value="${esc(track)}" ${source.music_track === track ? "selected" : ""}>${esc(track)}</option>`).join("")}
+        </select>
+        <span class="hint small">Upload royalty-free tracks in Settings → AI providers → My music tracks.</span>
+      </div>
+      <div class="field">
+        <label>Transition effect</label>
+        <select class="clip-transition-effect">
+          <option value="none" ${source.transition_effect && source.transition_effect !== "none" ? "" : "selected"}>None</option>
+          <option value="fade" ${source.transition_effect === "fade" ? "selected" : ""}>Cinematic fade in/out</option>
+          <option value="flash" ${source.transition_effect === "flash" ? "selected" : ""}>White flash in/out</option>
+        </select>
+      </div>
     </div>
     <div class="clip-url-box-actions">
       <button class="btn btn-primary btn-small clip-start-btn">🎬 Clip</button>
     </div>
     <p class="clip-url-box-msg"></p>
   `;
+
+  const musicSelect = box.querySelector(".clip-music-track");
+  musicSelect.onchange = () => { musicSelect.dataset.selected = musicSelect.value; };
 
   const clipBtn = box.querySelector(".clip-start-btn");
   clipBtn.onclick = async () => {
@@ -2674,6 +2737,10 @@ function createClipBox(channelId, source = {}, defaultDuration = 60) {
       const payload = {
         num_clips: numClips, clip_duration: clipDuration,
         channel_id: channelId, source_id: box.dataset.sourceId, upload_mode: "schedule",
+        auto_reframe: box.querySelector(".clip-auto-reframe").checked,
+        voice_style: box.querySelector(".clip-voice-style").value,
+        music_track: box.querySelector(".clip-music-track").value,
+        transition_effect: box.querySelector(".clip-transition-effect").value,
       };
       if (sourceFileId) payload.source_file_id = sourceFileId;
       else payload.urls = [url];
