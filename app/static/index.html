@@ -38,6 +38,8 @@
           <option value="gemini">Gemini</option>
           <option value="openai">OpenAI</option>
           <option value="anthropic">Claude</option>
+          <option value="nvidia">NVIDIA NIM</option>
+          <option value="freemodel">FreeModel</option>
         </select>
         <input id="wKey" type="text" placeholder="Paste API key">
         <button id="wTestKey" class="btn btn-primary">Test & save</button>
@@ -488,6 +490,8 @@
           <div class="field"><label for="mOpenai">OpenAI model</label><input id="mOpenai" type="text"></div>
           <div class="field"><label for="mAnthropic">Claude model</label><input id="mAnthropic" type="text"></div>
           <div class="field"><label for="mOpenrouter">OpenRouter model (free tier)</label><input id="mOpenrouter" type="text" placeholder="e.g. meta-llama/llama-3.3-70b-instruct:free"></div>
+          <div class="field"><label for="mNvidia">NVIDIA NIM model</label><input id="mNvidia" type="text" placeholder="meta/llama-3.1-8b-instruct"></div>
+          <div class="field"><label for="mFreemodel">FreeModel model</label><input id="mFreemodel" type="text" placeholder="gpt-6-luna"></div>
         </details>
         <div class="field">
           <label for="imageProvider">Images</label>
@@ -499,6 +503,7 @@
           <div class="field"><label for="iPollinations">Pollinations model</label><input id="iPollinations" type="text"></div>
           <div class="field"><label for="iGemini">Gemini image model</label><input id="iGemini" type="text"></div>
           <div class="field"><label for="iOpenai">OpenAI image model</label><input id="iOpenai" type="text"></div>
+          <div class="field"><label for="iNvidia">NVIDIA image model</label><input id="iNvidia" type="text" placeholder="black-forest-labs/flux.1-schnell"></div>
         </details>
         <div class="field">
           <label for="renderBackend">Video rendering (captions + final video)</label>
@@ -570,6 +575,40 @@
         </div>
         <p id="keyMsg" class="hint"></p>
       </div>
+
+      <div class="card">
+        <h2>Failure notifications</h2>
+        <p class="hint">Get an alert after generation retries are exhausted or an upload remains pending. Credentials are stored on the server and never returned to the browser.</p>
+        <p id="notificationSettingsStatus" class="hint"></p>
+        <details>
+          <summary>Email (SMTP)</summary>
+          <div class="field"><label><input id="notifyEmailEnabled" type="checkbox"> Enable email alerts</label></div>
+          <div class="field"><label for="notifySmtpHost">SMTP host</label><input id="notifySmtpHost" type="text" placeholder="smtp.gmail.com"></div>
+          <div class="field"><label for="notifySmtpPort">SMTP port</label><input id="notifySmtpPort" type="number" value="587"></div>
+          <div class="field"><label for="notifyEmailUser">SMTP username</label><input id="notifyEmailUser" type="text" autocomplete="username"></div>
+          <div class="field"><label for="notifyEmailPassword">SMTP password / app password</label><input id="notifyEmailPassword" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved password"></div>
+          <div class="field"><label for="notifyEmailSender">From address</label><input id="notifyEmailSender" type="email"></div>
+          <div class="field"><label for="notifyEmailRecipient">To address</label><input id="notifyEmailRecipient" type="email"></div>
+          <div class="field"><label><input id="notifyEmailSsl" type="checkbox"> Use implicit TLS (usually port 465)</label></div>
+        </details>
+        <details>
+          <summary>Telegram</summary>
+          <div class="field"><label><input id="notifyTelegramEnabled" type="checkbox"> Enable Telegram alerts</label></div>
+          <div class="field"><label for="notifyTelegramToken">Bot token</label><input id="notifyTelegramToken" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved token"></div>
+          <div class="field"><label for="notifyTelegramChat">Chat ID</label><input id="notifyTelegramChat" type="text"></div>
+        </details>
+        <details>
+          <summary>WhatsApp (Twilio)</summary>
+          <div class="field"><label><input id="notifyWhatsappEnabled" type="checkbox"> Enable WhatsApp alerts</label></div>
+          <div class="field"><label for="notifyTwilioSid">Twilio Account SID</label><input id="notifyTwilioSid" type="text" autocomplete="off"></div>
+          <div class="field"><label for="notifyTwilioToken">Twilio auth token</label><input id="notifyTwilioToken" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved token"></div>
+          <div class="field"><label for="notifyWhatsappFrom">Twilio WhatsApp sender</label><input id="notifyWhatsappFrom" type="text" placeholder="whatsapp:+14155238886"></div>
+          <div class="field"><label for="notifyWhatsappTo">Recipient number</label><input id="notifyWhatsappTo" type="text" placeholder="whatsapp:+15551234567"></div>
+        </details>
+        <button id="saveNotifications" class="btn">Save notification settings</button>
+        <button id="testNotifications" class="btn btn-primary">Save &amp; send test</button>
+        <p id="notificationSettingsMsg" class="hint"></p>
+      </div>
     </div>
   </div>
 </div>
@@ -578,6 +617,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=62"></script>
+<script src="/static/app.js?v=63"></script>
 </body>
 </html>

@@ -25,6 +25,7 @@ let logLen = 0;
 let aiTouched = false;
 let channelSig = "";
 let isPaused = false;     // global pause state
+let notificationSettingsLoaded = false;
 
 function flash(el, text, ms = 6000) {
   el.textContent = text;
@@ -397,7 +398,8 @@ $("newKeyProvider").onchange = () => {
 
 /* ---------------- AI settings ---------------- */
 ["scriptProvider", "scriptFallback", "imageProvider", "mGemini", "mOpenai", "mAnthropic",
-  "iPollinations", "iGemini", "iOpenai", "renderBackend", "remoteUrl", "remoteToken", "musicMode", "musicVolume"].forEach((id) => {
+  "mNvidia", "mFreemodel", "iPollinations", "iGemini", "iOpenai", "iNvidia",
+  "renderBackend", "remoteUrl", "remoteToken", "musicMode", "musicVolume"].forEach((id) => {
   $(id)?.addEventListener("input", () => { aiTouched = true; });
   $(id)?.addEventListener("change", () => { aiTouched = true; });
 });
@@ -431,15 +433,19 @@ function renderAi(s) {
   const sm = s.settings.script_models, im = s.settings.image_models;
   $("mGemini").value = sm.gemini || ""; $("mOpenai").value = sm.openai || ""; $("mAnthropic").value = sm.anthropic || "";
   $("mOpenrouter").value = sm.openrouter || "";
+  $("mNvidia").value = sm.nvidia || ""; $("mFreemodel").value = sm.freemodel || "";
   $("iPollinations").value = im.pollinations || ""; $("iGemini").value = im.gemini || ""; $("iOpenai").value = im.openai || "";
+  $("iNvidia").value = im.nvidia || "";
 }
 $("saveAi").onclick = async () => {
   const res = await API.post("/api/settings", {
     script_provider: $("scriptProvider").value,
     script_fallback: $("scriptFallback").checked,
-    script_models: { gemini: $("mGemini").value, openai: $("mOpenai").value, anthropic: $("mAnthropic").value, openrouter: $("mOpenrouter").value },
+    script_models: { gemini: $("mGemini").value, openai: $("mOpenai").value, anthropic: $("mAnthropic").value,
+      openrouter: $("mOpenrouter").value, nvidia: $("mNvidia").value, freemodel: $("mFreemodel").value },
     image_provider: $("imageProvider").value,
-    image_models: { pollinations: $("iPollinations").value, gemini: $("iGemini").value, openai: $("iOpenai").value },
+    image_models: { pollinations: $("iPollinations").value, gemini: $("iGemini").value,
+      openai: $("iOpenai").value, nvidia: $("iNvidia").value },
     render_backend: $("renderBackend").value,
     remote_render_url: $("remoteUrl").value,
     remote_render_token: $("remoteToken").value,
@@ -451,6 +457,95 @@ $("saveAi").onclick = async () => {
   aiTouched = false;
   refreshStatus();
 };
+
+function renderNotificationSettings(settings) {
+  if (!settings || notificationSettingsLoaded) return;
+  const email = settings.email || {};
+  const telegram = settings.telegram || {};
+  const whatsapp = settings.whatsapp || {};
+  $("notifyEmailEnabled").checked = !!email.enabled;
+  $("notifySmtpHost").value = email.smtp_host || "";
+  $("notifySmtpPort").value = email.smtp_port || 587;
+  $("notifyEmailUser").value = email.username || "";
+  $("notifyEmailSender").value = email.sender || "";
+  $("notifyEmailRecipient").value = email.recipient || "";
+  $("notifyEmailSsl").checked = !!email.use_ssl;
+  $("notifyEmailPassword").placeholder = email.password_saved
+    ? "Password saved — leave blank to keep it" : "SMTP password / app password";
+  $("notifyTelegramEnabled").checked = !!telegram.enabled;
+  $("notifyTelegramChat").value = telegram.chat_id || "";
+  $("notifyTelegramToken").placeholder = telegram.bot_token_saved
+    ? "Token saved — leave blank to keep it" : "Bot token";
+  $("notifyWhatsappEnabled").checked = !!whatsapp.enabled;
+  $("notifyTwilioSid").placeholder = whatsapp.credentials_saved
+    ? "Credentials saved — leave blank to keep the SID" : "Twilio Account SID";
+  $("notifyWhatsappFrom").value = whatsapp.from_number || "";
+  $("notifyWhatsappTo").value = whatsapp.to_number || "";
+  $("notifyTwilioToken").placeholder = whatsapp.credentials_saved
+    ? "Credentials saved — leave blank to keep the token" : "Twilio auth token";
+  notificationSettingsLoaded = true;
+}
+
+async function saveNotificationSettings(sendTest) {
+  const saveButton = $("saveNotifications");
+  const testButton = $("testNotifications");
+  saveButton.disabled = true;
+  testButton.disabled = true;
+  $("notificationSettingsMsg").textContent = "Saving notification settings...";
+  const settings = {
+    email: {
+      enabled: $("notifyEmailEnabled").checked,
+      smtp_host: $("notifySmtpHost").value.trim(),
+      smtp_port: parseInt($("notifySmtpPort").value, 10) || 587,
+      username: $("notifyEmailUser").value.trim(),
+      password: $("notifyEmailPassword").value,
+      sender: $("notifyEmailSender").value.trim(),
+      recipient: $("notifyEmailRecipient").value.trim(),
+      use_ssl: $("notifyEmailSsl").checked,
+    },
+    telegram: {
+      enabled: $("notifyTelegramEnabled").checked,
+      bot_token: $("notifyTelegramToken").value.trim(),
+      chat_id: $("notifyTelegramChat").value.trim(),
+    },
+    whatsapp: {
+      enabled: $("notifyWhatsappEnabled").checked,
+      account_sid: $("notifyTwilioSid").value.trim(),
+      auth_token: $("notifyTwilioToken").value.trim(),
+      from_number: $("notifyWhatsappFrom").value.trim(),
+      to_number: $("notifyWhatsappTo").value.trim(),
+    },
+  };
+  try {
+    const saved = await API.post("/api/notifications", settings);
+    if (!saved.ok) {
+      $("notificationSettingsMsg").textContent = `✗ ${saved.error || "Could not save notification settings"}`;
+      return;
+    }
+    $("notifyEmailPassword").value = "";
+    $("notifyTelegramToken").value = "";
+    $("notifyTwilioToken").value = "";
+    notificationSettingsLoaded = false;
+    await refreshStatus();
+    if (!sendTest) {
+      $("notificationSettingsMsg").textContent = "✓ Notification settings saved.";
+      return;
+    }
+    $("notificationSettingsMsg").textContent = "Settings saved. Sending test notification...";
+    const tested = await API.post("/api/notifications/test", {});
+    $("notificationSettingsMsg").textContent = tested.ok
+      ? `✓ Test notification sent via ${(tested.sent || []).join(", ")}.`
+      : `✗ ${tested.error || "Test notification failed"}`;
+  } catch (e) {
+    $("notificationSettingsMsg").textContent = "Could not save or test notifications; check the Studio connection.";
+  } finally {
+    saveButton.disabled = false;
+    testButton.disabled = false;
+  }
+}
+
+$("saveNotifications").addEventListener("click", () => saveNotificationSettings(false));
+$("testNotifications").addEventListener("click", () => saveNotificationSettings(true));
 
 $("testRemote").onclick = async () => {
   $("aiMsg").textContent = "Testing server… (save settings first if you changed the URL)";
@@ -1494,6 +1589,14 @@ async function refreshStatus() {
   try {
     const s = await API.get("/api/status");
     ST = s;
+    renderNotificationSettings(s.notifications);
+    const notificationStatus = s.notifications || {};
+    const enabledNotifications = Object.entries(notificationStatus)
+      .filter(([, channel]) => channel.enabled && channel.configured)
+      .map(([name]) => name);
+    $("notificationSettingsStatus").textContent = enabledNotifications.length
+      ? `Enabled alerts: ${enabledNotifications.join(", ")}.`
+      : "No complete notification channel is enabled; critical failures will only appear in the Studio log.";
     const hasRunning = s.running;
     const hasQueue = s.queue && s.queue.length > 0;
     const hasPending = s.pending_uploads > 0;
@@ -1533,7 +1636,10 @@ async function refreshStatus() {
     }
 
     // Alert on failure
-    if (s.last_outcome && s.last_outcome.startsWith("failed")) {
+    if (s.last_upload_error) {
+      $("alert").classList.remove("hidden");
+      $("alert").textContent = `⚠ Upload remains pending: ${s.last_upload_error}. Check the affected channel and Studio log.`;
+    } else if (s.last_outcome && s.last_outcome.startsWith("failed")) {
       $("alert").classList.remove("hidden");
       $("alert").textContent = `⚠ Last run had a problem: ${s.last_outcome} — details in the Studio log.`;
     } else {

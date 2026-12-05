@@ -2,6 +2,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import mock
 
 APP_DIR = Path(__file__).parent.parent / "app"
@@ -30,23 +31,24 @@ Dialogue: 0,0:00:00.00,0:00:01.00,Cap,,0,0,0,,Caption text
             ass_path.write_text(ass_content)
             captured = {}
 
-            def capture_render(_ffmpeg, _video, _audio, captions, _out):
-                captured["ass"] = Path(captions).read_text()
-                captured["path"] = Path(captions)
+            def capture_command(command, **_kwargs):
+                captured["command"] = command
+                return SimpleNamespace(returncode=0, stdout="", stderr="")
 
             with mock.patch.object(render_backends, "backend_order", return_value=["local"]), \
-                 mock.patch.object(render_backends, "render_local", side_effect=capture_render):
+                 mock.patch.object(render_backends.subprocess, "run", side_effect=capture_command):
                 backend = render_backends.render_final(
                     {"render_backend": "local"}, "ffmpeg", [], "video.mp4", "audio.mp3",
                     ass_path, "final.mp4", "test", watermark_text="My channel",
                 )
 
             self.assertEqual(backend, "local")
-            self.assertIn("Style: Watermark,", captured["ass"])
-            self.assertIn(",Watermark,,0,0,48,,My channel", captured["ass"])
-            self.assertIn("Caption text", captured["ass"])
+            command = captured["command"]
+            filter_value = command[command.index("-vf") + 1]
+            self.assertIn(f"ass={ass_path}", filter_value)
+            self.assertIn("drawtext=text='My channel'", filter_value)
+            self.assertIn("Caption text", ass_path.read_text())
             self.assertNotIn("My channel", ass_path.read_text())
-            self.assertFalse(captured["path"].exists())
 
 
 if __name__ == "__main__":

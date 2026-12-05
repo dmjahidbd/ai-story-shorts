@@ -35,13 +35,16 @@ _fix_path()
 from fastapi import FastAPI, File, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 ROOT = Path(__file__).resolve().parent          # .../ai-story-shorts/app
 sys.path.insert(0, str(ROOT))
 from pipeline import (LANG_NAMES, VOICE_OPTIONS, VOICE_ALIASES, VOICE_STYLE_FILTERS, DEFAULT_MODELS,
                       DEFAULT_IMAGE_MODELS, FFMPEG, load_config)  # noqa: E402
 import render_backends  # noqa: E402
+import notifications  # noqa: E402
+from freemodel_api import DEFAULT_FREEMODEL_MODEL, chat_completion as freemodel_chat_completion
+from nvidia_api import DEFAULT_NVIDIA_MODEL, chat_completion as nvidia_chat_completion
 
 OUT = ROOT / "output"
 CONFIG_FILE = ROOT / "config.json"
@@ -53,6 +56,12 @@ STATIC = ROOT / "static"
 CLIENT_SECRET = ROOT / "client_secret.json"
 # optional Google "Web application" OAuth client: lets the VPS sign in fully automatically
 CLIENT_SECRET_WEB = ROOT / "client_secret_web.json"
+NVIDIA_KEY_FILE = ROOT / "nvidia_api_key.json"
+FREEMODEL_KEY_FILE = ROOT / "freemodel_api_key.json"
+NOTIFICATIONS_FILE = ROOT / "notifications.json"
+NOTIFICATION_STATE_FILE = ROOT / "notification_state.json"
+PIPELINE_ATTEMPTS = 3
+PIPELINE_RETRY_DELAY_SECONDS = 5
 
 INTERVAL_OPTIONS = [15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080]
 PROVIDERS = {
@@ -62,6 +71,10 @@ PROVIDERS = {
                "url": "https://platform.openai.com/api-keys"},
     "anthropic": {"label": "Anthropic Claude", "uses": ["script"],
                   "url": "https://console.anthropic.com/settings/keys"},
+    "nvidia": {"label": "NVIDIA NIM", "uses": ["script", "image"],
+               "url": "https://build.nvidia.com/"},
+    "freemodel": {"label": "FreeModel", "uses": ["script"],
+                  "url": "https://freemodel.in/"},
     "pexels": {"label": "Pexels (stock photos)", "uses": ["image"],
                "url": "https://www.pexels.com/api/"},
     "rendi": {"label": "Rendi (cloud FFmpeg)", "uses": ["video rendering"],
@@ -81,13 +94,15 @@ RENDER_BACKENDS = {
     "rendi": "Rendi cloud FFmpeg (Rendi key)",
     "remote": "My own server / VPS",
 }
-SCRIPT_PROVIDERS = ["gemini", "pollinations", "groq", "openrouter", "openai", "anthropic"]
+SCRIPT_PROVIDERS = ["gemini", "pollinations", "groq", "openrouter", "openai", "anthropic",
+                    "nvidia", "freemodel"]
 KEYLESS = {"pollinations"}   # works with no key at all
 IMAGE_PROVIDERS = {
     "stock": "Stock photos (Pexels if key added, else Openverse) — free",
     "pollinations": "AI images · Pollinations — free (no key: ~1 image/45 s; add free key = faster)",
     "gemini": "AI images · Gemini — needs paid Gemini plan",
     "openai": "AI images · OpenAI — paid OpenAI key",
+    "nvidia": "AI images · NVIDIA NIM — uses the NVIDIA API key",
 }
 
 
@@ -113,8 +128,15 @@ def mask(k):
 # ---------------------------------------------------------------- keys
 def all_keys():
     keys = load_json(KEYS_FILE, [])
+    if not isinstance(keys, list):
+        keys = []
     for k in keys:
         k.setdefault("provider", "gemini")
+    for provider, path in (("nvidia", NVIDIA_KEY_FILE), ("freemodel", FREEMODEL_KEY_FILE)):
+        legacy_key = load_json(path, {}).get("key", "")
+        if legacy_key and not any(item.get("key") == legacy_key for item in keys):
+            keys.append({"id": f"legacy-{provider}", "provider": provider,
+                         "label": f"Saved {provider} key", "key": legacy_key})
     return keys
 
 
@@ -171,6 +193,22 @@ def test_provider_key(provider, key):
     if provider == "anthropic":
         import claude_provider
         return claude_provider.test_key(key)
+    if provider == "nvidia":
+        try:
+            nvidia_chat_completion(key, DEFAULT_NVIDIA_MODEL,
+                                   [{"role": "user", "content": "Reply with OK only."}],
+                                   max_tokens=16, timeout=30)
+            return True, ""
+        except Exception as exc:
+            return False, str(exc)[:200]
+    if provider == "freemodel":
+        try:
+            freemodel_chat_completion(key, DEFAULT_FREEMODEL_MODEL,
+                                      [{"role": "user", "content": "Reply with OK only."}],
+                                      max_tokens=16, timeout=30)
+            return True, ""
+        except Exception as exc:
+            return False, str(exc)[:200]
     if provider == "rendi":
         return render_backends.rendi_test_key(key)
     if provider in ("groq", "openrouter"):
@@ -306,6 +344,8 @@ class State:
         self.pause_reason = ""     # why generation was paused
         self.last_run = None
         self.last_outcome = None
+        self.last_upload_error = ""
+        self.next_upload_retry = 0
         self.logs = []
 
     def log(self, line):
@@ -316,6 +356,55 @@ class State:
 
 
 S = State()
+
+
+def _configured_notification_settings():
+    return notifications.load_settings(NOTIFICATIONS_FILE)
+
+
+def _safe_log_text(text):
+    secrets = [item.get("key", "") for item in all_keys()]
+    settings = _configured_notification_settings()
+    for channel in settings.values():
+        secrets.extend(value for name, value in channel.items()
+                       if name in ("password", "bot_token", "auth_token") and value)
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
+def notify_failure(event_id, subject, body):
+    """Send a rate-limited terminal failure alert without exposing credentials."""
+    settings = _configured_notification_settings()
+    if not any(item.get("enabled") for item in settings.values()):
+        S.log("critical failure notification not sent — configure a notification channel in Settings")
+        return []
+    sent = load_json(NOTIFICATION_STATE_FILE, {})
+    now = time.time()
+    if isinstance(sent, dict) and now - sent.get(event_id, 0) < 6 * 60 * 60:
+        S.log("failure alert already sent recently; suppressing duplicate notification")
+        return []
+    results = notifications.send_alert(settings, subject, _safe_log_text(body)[:1500])
+    successes = [result["channel"] for result in results if result.get("ok")]
+    for result in results:
+        if result.get("ok"):
+            S.log(f"failure notification sent via {result['channel']}")
+        else:
+            S.log(f"failure notification via {result['channel']} failed: {result.get('error', 'unknown error')}")
+    if successes:
+        if not isinstance(sent, dict):
+            sent = {}
+        sent[event_id] = now
+        save_json(NOTIFICATION_STATE_FILE, sent)
+    return results
+
+
+def _clear_notification(event_id):
+    sent = load_json(NOTIFICATION_STATE_FILE, {})
+    if isinstance(sent, dict) and event_id in sent:
+        sent.pop(event_id, None)
+        save_json(NOTIFICATION_STATE_FILE, sent)
 
 
 def next_runs():
@@ -444,6 +533,24 @@ def enqueue(cid, trigger, priority=False):
     return True
 
 
+def find_unfinished_run_date(channel_id=None):
+    if not OUT.exists():
+        return None
+    for date_dir in sorted((path for path in OUT.iterdir() if path.is_dir()), key=lambda path: path.name):
+        if channel_id and not date_dir.name.endswith(f"_{channel_id}"):
+            continue
+        run_state = load_json(date_dir / "run_state.json", {})
+        if isinstance(run_state, dict) and run_state and not run_state.get("completed"):
+            return date_dir.name
+        if not run_state:
+            metadata = load_json(date_dir / "metadata.json", {})
+            complete = ((date_dir / "final.mp4").is_file() and isinstance(metadata, dict)
+                        and metadata.get("title") and metadata.get("duration_sec"))
+            if not complete and (date_dir / "script.json").is_file():
+                return date_dir.name
+    return None
+
+
 def run_pipeline(cid, trigger):
     """Generate a video for a channel. The generated video is queued for
     scheduled upload rather than uploaded immediately."""
@@ -451,13 +558,17 @@ def run_pipeline(cid, trigger):
     if not ch:
         return
     S.running, S.cancelled, S.last_run = cid, False, time.time()
+    folder = None
     try:
         if not has_script_key():
             S.log("no AI key for script writing — add a Gemini, OpenAI or Claude key in the panel")
             S.last_outcome = "failed: no API key"
             return
-        folder = f"{datetime.now():%Y-%m-%d_%H%M}_{cid}"
+        unfinished = None if trigger.startswith("topic:") else find_unfinished_run_date(cid)
+        folder = unfinished or f"{datetime.now():%Y-%m-%d_%H%M}_{cid}"
         S.log(f"generation started for '{ch['name']}' ({trigger})")
+        if unfinished:
+            S.log(f"resuming unfinished run {folder} before starting a new video")
         env = os.environ.copy()
         env.pop("GEMINI_KEYS", None)   # pipeline reads keys.json itself
         # Build pipeline command args
@@ -469,15 +580,27 @@ def run_pipeline(cid, trigger):
             cmd.append("--topic")
             cmd.append(custom_topic)
             S.log(f"      custom topic: {custom_topic!r}")
-        S.proc = subprocess.Popen(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        for line in S.proc.stdout:
-            line = line.rstrip()
-            if line and "HTTPS proxies" not in line:
-                S.log(line)
-                if any(kw in line for kw in ["FAILED", "error", "RuntimeError", "failed:", "pollinations", "gemini failed"]):
-                    sys.stderr.write(f"[pipeline {cid}] {line}\n")
-                    sys.stderr.flush()
-        rc = S.proc.wait()
+        last_error = "pipeline exited unsuccessfully"
+        rc = 1
+        for attempt in range(1, PIPELINE_ATTEMPTS + 1):
+            S.proc = subprocess.Popen(cmd, cwd=str(ROOT), env=env, stdout=subprocess.PIPE,
+                                      stderr=subprocess.STDOUT, text=True)
+            for line in S.proc.stdout:
+                line = line.rstrip()
+                if line and "HTTPS proxies" not in line:
+                    S.log(line)
+                    if any(kw in line for kw in ["FAILED", "error", "RuntimeError", "failed:",
+                                                  "pollinations", "gemini failed"]):
+                        last_error = line
+                        sys.stderr.write(f"[pipeline {cid}] {line}\n")
+                        sys.stderr.flush()
+            rc = S.proc.wait()
+            if rc == 0 or S.cancelled:
+                break
+            if attempt < PIPELINE_ATTEMPTS:
+                S.log(f"generation attempt {attempt}/{PIPELINE_ATTEMPTS} failed; retrying same run in "
+                      f"{PIPELINE_RETRY_DELAY_SECONDS}s")
+                time.sleep(PIPELINE_RETRY_DELAY_SECONDS)
         if S.cancelled:
             S.log(f"generation for '{ch['name']}' cancelled")
             S.last_outcome = "cancelled"
@@ -508,12 +631,26 @@ def run_pipeline(cid, trigger):
             }
             save_pending_uploads(pending)
             S.log(f"video '{folder}' queued for upload at {datetime.fromtimestamp(upload_at)}")
+            S.last_upload_error = ""
+            _clear_notification(f"generation:{folder}")
         else:
-            S.log(f"generation FAILED (exit {rc})")
+            run_state_path = OUT / folder / "run_state.json"
+            run_state = load_json(run_state_path, {})
+            if isinstance(run_state, dict):
+                run_state["last_error"] = _safe_log_text(last_error)
+                save_json(run_state_path, run_state)
+            message = f"Generation for channel '{ch['name']}' failed after {PIPELINE_ATTEMPTS} attempts. " \
+                      f"Run {folder}; last error: {last_error}"
+            S.log(f"generation FAILED (exit {rc}) after {PIPELINE_ATTEMPTS} attempts")
             S.last_outcome = f"failed ({ch['name']})"
+            notify_failure(f"generation:{folder}", "Shorts generation failed", message)
     except Exception as e:
-        S.log(f"generation error: {e}")
-        S.last_outcome = f"failed: {e}"
+        message = _safe_log_text(str(e))
+        S.log(f"generation error: {message}")
+        S.last_outcome = f"failed: {message}"
+        if folder:
+            notify_failure(f"generation:{folder}", "Shorts generation failed",
+                           f"Generation for channel '{ch['name']}' failed: {message}")
     finally:
         S.proc = None
         S.running = None
@@ -563,29 +700,31 @@ def scheduler_loop():
             # --- Stage 1: Upload pending videos whose time has arrived ---
             pending = load_pending_uploads()
             still_pending = {}
-            for folder, info in pending.items():
-                upload_at = info.get("upload_at", 0)
-                cid = info.get("channel_id")
-                if now >= upload_at and cid:
-                    # Time to upload this video
-                    ch = get_channel(cid)
-                    if ch and ch.get("enabled"):
-                        S.log(f"upload time reached for '{folder}' → '{ch['name']}'")
-                        result = upload_one(OUT / folder, force_channel=cid)
-                        if result:
-                            _inc_today_count(cid)
-                            S.log(f"uploaded '{folder}' to YouTube: https://youtu.be/{result}")
+            pending_items = list(pending.items())
+            if now < S.next_upload_retry:
+                still_pending.update(pending)
+            else:
+                for index, (folder, info) in enumerate(pending_items):
+                    upload_at = info.get("upload_at", 0)
+                    cid = info.get("channel_id")
+                    if now >= upload_at and cid:
+                        ch = get_channel(cid)
+                        if ch and ch.get("enabled"):
+                            S.log(f"upload time reached for '{folder}' → '{ch['name']}'")
+                            result = upload_one(OUT / folder, force_channel=cid)
+                            if result and result != "failed":
+                                _inc_today_count(cid)
+                                S.log(f"uploaded '{folder}' to YouTube: https://youtu.be/{result}")
+                            else:
+                                still_pending[folder] = info
+                                if result == "failed":
+                                    S.next_upload_retry = now + 900
+                                    still_pending.update(pending_items[index + 1:])
+                                    break
                         else:
-                            # If upload failed, keep it pending for retry
                             still_pending[folder] = info
                     else:
                         still_pending[folder] = info
-                else:
-                    still_pending[folder] = info
-            # Clean up old pending entries (older than 3 days)
-            cutoff = now - 3 * 86400
-            still_pending = {f: i for f, i in still_pending.items()
-                           if i.get("created_at", 0) > cutoff or i.get("upload_at", 0) > now}
             save_pending_uploads(still_pending)
 
             # --- Stage 2: Fair round-robin pre-generation ---
@@ -663,8 +802,12 @@ def upload_one(date_dir: Path, force_channel=None):
         S.log(f"{day}: saved on this Mac (no YouTube upload for this channel)")
         return "offline"
     if not is_connected(ch):
-        S.log(f"{day}: upload skipped — channel '{ch['name']}' is not signed in")
-        return None
+        error = f"{day}: channel '{ch['name']}' is not signed in. Reconnect this specific YouTube channel."
+        S.last_upload_error = error
+        S.next_upload_retry = time.time() + 900
+        S.log(f"upload failed: {error}")
+        notify_failure(f"upload:{day}:{cid}", "YouTube channel needs reconnection", error)
+        return "failed"
 
     desc = meta.get("description", "")
     hashtags = " ".join(f"#{t.replace(' ', '')}" for t in meta.get("tags", [])[:3])
@@ -683,12 +826,21 @@ def upload_one(date_dir: Path, force_channel=None):
         pending.pop(day, None)
         save_pending_uploads(pending)
         S.log(f"uploaded {day} to {ch['name']}: https://youtu.be/{vid}")
+        S.last_upload_error = ""
+        S.next_upload_retry = 0
+        _clear_notification(f"upload:{day}:{cid}")
         # After YouTube upload, post to connected social media
         _post_to_social_media(date_dir, ch, meta)
         return vid
     except Exception as e:
-        S.log(f"upload failed: {e}")
-        return None
+        detail = _safe_log_text(str(e))[:240]
+        reconnect = " Reconnect this specific YouTube channel in Settings." if "invalid_grant" in detail.lower() else ""
+        error = f"{day} → {ch['name']}: {detail}{reconnect}"
+        S.last_upload_error = error
+        S.next_upload_retry = time.time() + 900
+        S.log(f"upload failed: {error}")
+        notify_failure(f"upload:{day}:{cid}", "YouTube upload failed", error)
+        return "failed"
 
 
 def _post_to_social_media(date_dir: Path, ch, meta):
@@ -789,8 +941,12 @@ def upload_pending():
     n = 0
     if OUT.exists():
         for d in sorted(OUT.iterdir()):
-            if d.name != "clips" and d.is_dir() and upload_one(d) not in (None, "offline"):
-                n += 1
+            if d.name != "clips" and d.is_dir():
+                result = upload_one(d)
+                if result in (False, "failed"):
+                    break
+                if result not in (None, "offline"):
+                    n += 1
     if n == 0:
         S.log("no pending uploads")
     return n
@@ -1299,6 +1455,8 @@ def status():
         "pause_reason": S.pause_reason,
         "last_run": S.last_run,
         "last_outcome": S.last_outcome,
+        "last_upload_error": S.last_upload_error,
+        "notifications": notifications.public_status(_configured_notification_settings()),
         "channels": [channel_view(ch, nr) for ch in chs],
         "settings": {
             "script_provider": c.get("script_provider", "gemini"),
@@ -1394,6 +1552,84 @@ class KeyIn(BaseModel):
     test: bool = True
 
 
+class EmailNotificationIn(BaseModel):
+    enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 587
+    username: str = ""
+    password: str = ""
+    sender: str = ""
+    recipient: str = ""
+    use_ssl: bool = False
+
+
+class TelegramNotificationIn(BaseModel):
+    enabled: bool = False
+    bot_token: str = ""
+    chat_id: str = ""
+
+
+class WhatsAppNotificationIn(BaseModel):
+    enabled: bool = False
+    account_sid: str = ""
+    auth_token: str = ""
+    from_number: str = ""
+    to_number: str = ""
+
+
+class NotificationSettingsIn(BaseModel):
+    email: EmailNotificationIn = Field(default_factory=EmailNotificationIn)
+    telegram: TelegramNotificationIn = Field(default_factory=TelegramNotificationIn)
+    whatsapp: WhatsAppNotificationIn = Field(default_factory=WhatsAppNotificationIn)
+
+
+@app.post("/api/notifications")
+def set_notification_settings(settings: NotificationSettingsIn):
+    updated = settings.model_dump() if hasattr(settings, "model_dump") else settings.dict()
+    existing = _configured_notification_settings()
+    secret_fields = {"email": ("password",), "telegram": ("bot_token",),
+                     "whatsapp": ("account_sid", "auth_token")}
+    for channel, fields in secret_fields.items():
+        for field in fields:
+            if not updated[channel].get(field):
+                updated[channel][field] = existing[channel].get(field, "")
+
+    email = updated["email"]
+    if email["enabled"] and not all(email.get(field) for field in ("smtp_host", "sender", "recipient")):
+        return {"ok": False, "error": "Email requires an SMTP host, sender, and recipient"}
+    if not 1 <= email["smtp_port"] <= 65535:
+        return {"ok": False, "error": "SMTP port must be between 1 and 65535"}
+    telegram = updated["telegram"]
+    if telegram["enabled"] and not all(telegram.get(field) for field in ("bot_token", "chat_id")):
+        return {"ok": False, "error": "Telegram requires a bot token and chat ID"}
+    whatsapp = updated["whatsapp"]
+    if whatsapp["enabled"] and not all(whatsapp.get(field) for field in
+                                       ("account_sid", "auth_token", "from_number", "to_number")):
+        return {"ok": False, "error": "WhatsApp requires Twilio credentials and both phone numbers"}
+
+    notifications.save_settings(NOTIFICATIONS_FILE, updated)
+    S.log("failure notification settings saved")
+    return {"ok": True, "notifications": notifications.public_status(updated)}
+
+
+@app.post("/api/notifications/test")
+def test_notification_settings():
+    results = notifications.send_alert(
+        _configured_notification_settings(),
+        "Shorts Studio notification test",
+        "This is a test alert from Shorts Studio. Failure notifications are configured.",
+    )
+    sent = [result["channel"] for result in results if result.get("ok")]
+    errors = [f"{result['channel']}: {result.get('error', 'failed')}"
+              for result in results if not result.get("ok")]
+    if sent:
+        S.log(f"notification test delivered via {', '.join(sent)}")
+        return {"ok": True, "sent": sent, "errors": errors}
+    if not results:
+        return {"ok": False, "error": "Enable and configure at least one notification channel"}
+    return {"ok": False, "error": "; ".join(errors)}
+
+
 @app.post("/api/render/test")
 def render_test():
     c = cfg()
@@ -1419,7 +1655,7 @@ def add_key(k: KeyIn):
     if k.provider not in PROVIDERS:
         return {"ok": False, "error": "unknown provider"}
     keys = load_json(KEYS_FILE, [])
-    if any(x["key"] == key for x in keys):
+    if any(x["key"] == key for x in all_keys()):
         return {"ok": False, "error": "key already added"}
     if k.test:
         ok, err = test_provider_key(k.provider, key)
@@ -1429,14 +1665,20 @@ def add_key(k: KeyIn):
     keys.append({"id": uuid.uuid4().hex[:8], "provider": k.provider,
                  "label": k.label.strip() or f"{k.provider} key {n}", "key": key})
     save_json(KEYS_FILE, keys)
+    os.chmod(KEYS_FILE, 0o600)
     S.log(f"{PROVIDERS[k.provider]['label']} key added ({n} for this provider)")
     return {"ok": True}
 
 
 @app.delete("/api/keys/{key_id}")
 def del_key(key_id: str):
+    legacy_files = {"legacy-nvidia": NVIDIA_KEY_FILE, "legacy-freemodel": FREEMODEL_KEY_FILE}
+    if key_id in legacy_files:
+        legacy_files[key_id].unlink(missing_ok=True)
+        return {"ok": True}
     keys = [k for k in load_json(KEYS_FILE, []) if k["id"] != key_id]
     save_json(KEYS_FILE, keys)
+    os.chmod(KEYS_FILE, 0o600)
     return {"ok": True}
 
 
@@ -2701,20 +2943,22 @@ def videos():
 
 @app.post("/api/upload")
 def upload_now():
-    return {"ok": True, "uploaded": upload_pending()}
+    S.last_upload_error = ""
+    uploaded = upload_pending()
+    return {"ok": not S.last_upload_error, "uploaded": uploaded, "error": S.last_upload_error}
 
 
 @app.post("/api/upload/{folder}")
 def upload_one_now(folder: str):
     """Upload a specific pending video immediately."""
     import re
-    if not re.match(r'^\d{4}-\d{2}-\d{2}-[a-f0-9]+$', folder):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", folder):
         return {"ok": False, "error": "invalid folder name"}
     path = OUT / folder
     if not (path / "final.mp4").exists():
         return {"ok": False, "error": "video file not found"}
     result = upload_one(path)
-    if result:
+    if result not in (None, False, "offline", "failed"):
         # Remove from pending uploads
         pending = load_pending_uploads()
         pending.pop(folder, None)
@@ -2725,7 +2969,7 @@ def upload_one_now(folder: str):
         if cid:
             _inc_today_count(cid)
         return {"ok": True, "youtube_id": result, "title": meta.get("title", folder)}
-    return {"ok": False, "error": "upload failed or already uploaded"}
+    return {"ok": False, "error": S.last_upload_error or "upload failed or already uploaded"}
 
 
 class UploadTo(BaseModel):
@@ -2759,8 +3003,8 @@ def upload_video_to(day: str, u: UploadTo):
 def _do_upload_one(d, cid):
     """Upload a single video folder to YouTube via the given channel."""
     res = upload_one(d, force_channel=cid)
-    if res in (None, "offline"):
-        return {"ok": False, "error": "upload failed or already uploaded — see the log"}
+    if res in (None, False, "offline", "failed"):
+        return {"ok": False, "error": S.last_upload_error or "upload failed or already uploaded — see the log"}
     # Remove from pending uploads
     pending = load_pending_uploads()
     pending.pop(d.name, None)

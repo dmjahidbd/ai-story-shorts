@@ -40,45 +40,42 @@ class NvidiaProviderTests(unittest.TestCase):
         self.assertEqual(json.loads(request.data)["model"], "meta/test-model")
         self.assertEqual(result, "OK")
 
-    def test_pipeline_uses_nvidia_for_json_topic_and_script_requests(self):
-        response = '{"topics": ["test topic"]}'
-        with mock.patch.dict("os.environ", {"NVIDIA_API_KEY": "test-secret"}), \
-             mock.patch.object(pipeline, "chat_completion", return_value=response) as chat:
-            result = pipeline.text_json_any(
-                {"script_provider": "nvidia", "script_models": {}},
-                "Return JSON.",
-            )
+    def test_pipeline_uses_nvidia_provider_and_parses_json(self):
+        response = 'Here is the result:\n```json\n{"topics": ["test topic"]}\n```'
+        config = {"script_provider": "nvidia", "script_fallback": False,
+                  "script_models": {"nvidia": "meta/test-model"}}
+        with mock.patch.object(pipeline, "provider_keys", return_value=["test-secret"]), \
+             mock.patch.object(pipeline, "nvidia_chat_completion", return_value=response) as chat, \
+             mock.patch.object(pipeline, "record_usage"):
+            result = pipeline.llm_json(config, "Return JSON.", check=lambda value: bool(value.get("topics")))
 
         self.assertEqual(result, {"topics": ["test topic"]})
         self.assertEqual(chat.call_args.args[0], "test-secret")
+        self.assertEqual(chat.call_args.args[1], "meta/test-model")
+
+    def test_dashboard_key_validation_uses_nvidia_client(self):
+        with mock.patch.object(server, "nvidia_chat_completion", return_value="OK") as chat:
+            self.assertEqual(server.test_provider_key("nvidia", "test-secret"), (True, ""))
+        self.assertEqual(chat.call_args.args[0], "test-secret")
         self.assertEqual(chat.call_args.args[1], nvidia_api.DEFAULT_NVIDIA_MODEL)
 
-    def test_pipeline_parses_json_surrounded_by_model_text(self):
-        response = 'Here is the result:\n```json\n{"title": "Test"}\n```'
-        with mock.patch.dict("os.environ", {"NVIDIA_API_KEY": "test-secret"}), \
-             mock.patch.object(pipeline, "chat_completion", return_value=response):
-            result = pipeline.text_json_any(
-                {"script_provider": "nvidia", "script_models": {"nvidia": "custom"}},
-                "Return JSON.",
-            )
-        self.assertEqual(result, {"title": "Test"})
-
-    def test_dashboard_tests_and_saves_key_without_returning_it(self):
+    def test_dashboard_saves_nvidia_key_without_returning_it(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            key_path = Path(temp_dir) / "nvidia_api_key.json"
-            with mock.patch.object(server, "NVIDIA_KEY_FILE", key_path), \
-                 mock.patch.object(server, "chat_completion", return_value="OK"), \
-                 mock.patch.object(server, "cfg", return_value={}), \
-                 mock.patch.object(server, "save_json") as save_json:
-                result = server.add_nvidia_key(server.NvidiaKeyIn(
-                    key="test-secret", model="meta/test-model"))
+            root = Path(temp_dir)
+            key_path = root / "keys.json"
+            with mock.patch.object(server, "KEYS_FILE", key_path), \
+                 mock.patch.object(server, "NVIDIA_KEY_FILE", root / "nvidia_api_key.json"), \
+                 mock.patch.object(server, "FREEMODEL_KEY_FILE", root / "freemodel_api_key.json"), \
+                 mock.patch.object(server, "test_provider_key", return_value=(True, "")):
+                result = server.add_key(server.KeyIn(
+                    key="test-secret", provider="nvidia", label="NVIDIA test key"))
 
-            self.assertEqual(result, {"ok": True})
-            self.assertEqual(json.loads(key_path.read_text()), {"key": "test-secret"})
+            self.assertTrue(result["ok"])
+            saved_keys = json.loads(key_path.read_text())
+            self.assertEqual(saved_keys[0]["key"], "test-secret")
+            self.assertEqual(saved_keys[0]["provider"], "nvidia")
             self.assertEqual(key_path.stat().st_mode & 0o777, 0o600)
             self.assertNotIn("test-secret", json.dumps(result))
-            self.assertEqual(save_json.call_args.args[1]["script_models"]["nvidia"],
-                             "meta/test-model")
 
 
 if __name__ == "__main__":

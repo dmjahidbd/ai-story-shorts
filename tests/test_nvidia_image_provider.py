@@ -67,77 +67,59 @@ class NvidiaImageProviderTests(unittest.TestCase):
                 "image_provider": "nvidia",
                 "image_models": {"nvidia": "black-forest-labs/flux.1-schnell"},
             }
-            with mock.patch.object(pipeline, "generate_image", return_value=sample_png()) as generate:
-                provider = pipeline.get_visual("A detailed cinematic scene", output, cfg)
+            scene = {"image_prompt": "A detailed cinematic scene", "search_query": "cinematic scene"}
+            with mock.patch.object(pipeline, "provider_keys", return_value=["test-secret"]), \
+                 mock.patch.object(pipeline, "nvidia_generate_image", return_value=sample_png()) as generate, \
+                 mock.patch.object(pipeline, "record_usage"):
+                provider = pipeline.get_visual(scene, output, cfg)
 
             self.assertEqual(provider, "nvidia")
             self.assertEqual(output.read_bytes()[:8], b"\x89PNG\r\n\x1a\n")
-            self.assertEqual(generate.call_args.args[1], "black-forest-labs/flux.1-schnell")
-            self.assertEqual(generate.call_args.args[2], "A detailed cinematic scene")
+            self.assertEqual(generate.call_args.args, (
+                "test-secret", "black-forest-labs/flux.1-schnell", "A detailed cinematic scene"))
 
     def test_selected_nvidia_provider_falls_back_to_stock_when_image_is_unreadable(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output = Path(temp_dir) / "scene.png"
-            with mock.patch.object(pipeline, "generate_image", return_value=b"not an image"), \
-                 mock.patch.object(pipeline, "pexels_image") as pexels, \
+            scene = {"image_prompt": "A scene", "search_query": "a scene"}
+            with mock.patch.dict(pipeline.AI_IMAGE_PROVIDERS, {
+                     "nvidia": mock.Mock(side_effect=RuntimeError("NVIDIA unavailable"))}), \
+                 mock.patch.object(pipeline, "stock_image", return_value="pexels") as stock, \
                  mock.patch.object(pipeline, "placeholder_image") as placeholder:
-                result = pipeline.get_visual("A scene", output, {"image_provider": "nvidia"})
+                result = pipeline.get_visual(scene, output, {"image_provider": "nvidia"})
 
             self.assertEqual(result, "pexels")
-            pexels.assert_called_once_with("A scene", output)
+            stock.assert_called_once_with("a scene", output)
             placeholder.assert_not_called()
 
-    def test_settings_allow_nvidia_images_without_nvidia_script_provider(self):
-        config = {"script_provider": "gemini", "script_models": {}}
-        settings = server.Settings(
-            script_provider="gemini",
-            image_provider="nvidia",
-            nvidia_image_model="black-forest-labs/flux.1-schnell",
-        )
-        with mock.patch.object(server, "cfg", return_value=config), \
-             mock.patch.object(server, "nvidia_key", return_value="test-secret"), \
-             mock.patch.object(server, "save_json"):
-            result = server.set_settings(settings)
-
-        self.assertEqual(result, {"ok": True})
-        self.assertEqual(config["image_provider"], "nvidia")
-        self.assertEqual(config["image_models"]["nvidia"], "black-forest-labs/flux.1-schnell")
-        self.assertEqual(config["script_provider"], "gemini")
-
-    def test_removing_nvidia_key_restores_stock_image_provider(self):
-        config = {"script_provider": "gemini", "image_provider": "nvidia"}
+    def test_nvidia_image_settings_do_not_change_script_provider(self):
         with tempfile.TemporaryDirectory() as temp_dir:
-            key_path = Path(temp_dir) / "nvidia_api_key.json"
-            key_path.write_text('{"key":"test-secret"}')
-            with mock.patch.object(server, "NVIDIA_KEY_FILE", key_path), \
-                 mock.patch.object(server, "cfg", return_value=config), \
-                 mock.patch.object(server, "save_json") as save_json:
-                result = server.delete_nvidia_key()
+            config_path = Path(temp_dir) / "config.json"
+            settings = server.GlobalSettings(
+                script_provider="gemini", image_provider="nvidia",
+                image_models={"nvidia": "black-forest-labs/flux.1-schnell"})
+            with mock.patch.object(server, "CONFIG_FILE", config_path):
+                result = server.set_settings(settings)
+            saved = json.loads(config_path.read_text())
 
         self.assertEqual(result, {"ok": True})
-        self.assertFalse(key_path.exists())
-        self.assertEqual(config["image_provider"], "stock")
-        save_json.assert_called_once()
+        self.assertEqual(saved["script_provider"], "gemini")
+        self.assertEqual(saved["image_provider"], "nvidia")
+        self.assertEqual(saved["image_models"]["nvidia"], "black-forest-labs/flux.1-schnell")
 
-    def test_pipeline_passes_nvidia_key_for_image_only_provider(self):
-        class FakeProcess:
-            stdout = []
+    def test_legacy_nvidia_key_is_visible_and_removable(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            legacy_key = root / "nvidia_api_key.json"
+            legacy_key.write_text(json.dumps({"key": "test-secret"}))
+            with mock.patch.object(server, "KEYS_FILE", root / "keys.json"), \
+                 mock.patch.object(server, "NVIDIA_KEY_FILE", legacy_key), \
+                 mock.patch.object(server, "FREEMODEL_KEY_FILE", root / "freemodel_api_key.json"):
+                self.assertEqual(server.all_keys()[0]["id"], "legacy-nvidia")
+                result = server.del_key("legacy-nvidia")
 
-            @staticmethod
-            def wait():
-                return 0
-
-        config = {"script_provider": "gemini", "image_provider": "nvidia"}
-        with mock.patch.object(server, "cfg", return_value=config), \
-             mock.patch.object(server, "active_keys", return_value=[{"key": "gemini-secret"}]), \
-             mock.patch.object(server, "nvidia_key", return_value="nvidia-secret"), \
-             mock.patch.object(server.subprocess, "Popen", return_value=FakeProcess()) as popen, \
-             mock.patch.object(server, "upload_pending"):
-            server.run_pipeline("test")
-
-        env = popen.call_args.kwargs["env"]
-        self.assertEqual(env["GEMINI_KEYS"], "gemini-secret")
-        self.assertEqual(env["NVIDIA_API_KEY"], "nvidia-secret")
+        self.assertEqual(result, {"ok": True})
+        self.assertFalse(legacy_key.exists())
 
 
 if __name__ == "__main__":

@@ -3,6 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 APP_DIR = Path(__file__).parent.parent / "app"
 sys.path.insert(0, str(APP_DIR))
@@ -29,16 +30,14 @@ class PipelineConfigTests(unittest.TestCase):
             defaults_path.write_text(json.dumps(defaults))
             overrides_path.write_text(json.dumps(overrides))
 
-            config = pipeline.load_config(defaults_path, overrides_path)
+            with mock.patch.object(pipeline, "DEFAULTS_FILE", defaults_path), \
+                 mock.patch.object(pipeline, "CONFIG_FILE", overrides_path):
+                config = pipeline.load_config()
 
         self.assertEqual(config["niches"], ["history"])
         self.assertEqual(config["scene_count"], 6)
         self.assertEqual(config["language"], "bn")
         self.assertEqual(config["script_models"], {"gemini": "flash", "openai": "custom"})
-        self.assertEqual(
-            pipeline.pick_topic(config, {"run_count": 0, "used_topics": []}, mock=True),
-            ("history", "mock topic: the lost city of Atlantis"),
-        )
 
 
 if __name__ == "__main__":

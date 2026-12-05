@@ -28,6 +28,9 @@ import time
 import urllib.request
 from datetime import date
 from pathlib import Path
+from freemodel_api import DEFAULT_FREEMODEL_MODEL, chat_completion as freemodel_chat_completion
+from nvidia_api import (DEFAULT_NVIDIA_IMAGE_MODEL, DEFAULT_NVIDIA_MODEL,
+                        chat_completion as nvidia_chat_completion, generate_image as nvidia_generate_image)
 
 
 def _fix_path():
@@ -74,6 +77,8 @@ CONFIG_FILE = ROOT / "config.json"                 # this machine's own settings
 DEFAULTS_FILE = ROOT / "config.defaults.json"      # shared defaults (in git)
 KEYS_FILE = ROOT / "keys.json"
 CHANNELS_FILE = ROOT / "channels.json"
+NVIDIA_KEY_FILE = ROOT / "nvidia_api_key.json"
+FREEMODEL_KEY_FILE = ROOT / "freemodel_api_key.json"
 
 # Progress tracking: written to app/progress_<channel_id>.json so the server
 # can expose step-by-step progress to the dashboard.
@@ -195,7 +200,8 @@ DEFAULT_MODELS = {"gemini": "gemini-3.8-flash", "openai": "gpt-5-mini",
                   "anthropic": "claude-opus-5-5",
                   "groq": "llama-3.3-70b-versatile",                    # free key: console.groq.com
                   "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",  # free key: openrouter.ai
-                  "pollinations": "openai"}                              # free, no key
+                  "pollinations": "openai", "nvidia": DEFAULT_NVIDIA_MODEL,
+                  "freemodel": DEFAULT_FREEMODEL_MODEL}                   # free, no key
 
 # All known OpenRouter free-tier models (cost $0/M input+output).
 # Ordered by preference: largest/most capable first.  The pipeline rotates
@@ -228,7 +234,7 @@ _pollinations_last_call = 0
 # video length presets: (scenes, target seconds of narration)
 LENGTHS = {"short": (6, 30), "medium": (9, 45), "long": (12, 60)}
 DEFAULT_IMAGE_MODELS = {"gemini": "gemini-3.1-flash-image", "openai": "gpt-image-1",
-                        "pollinations": "flux"}
+                        "pollinations": "flux", "nvidia": DEFAULT_NVIDIA_IMAGE_MODEL}
 
 
 def provider_keys(provider):
@@ -240,8 +246,14 @@ def provider_keys(provider):
         entries = json.loads(KEYS_FILE.read_text())
     except Exception:
         entries = []
-    return [e["key"] for e in entries
+    keys = [e["key"] for e in entries
             if e.get("key") and e.get("provider", "gemini") == provider]
+    legacy_file = {"nvidia": NVIDIA_KEY_FILE, "freemodel": FREEMODEL_KEY_FILE}.get(provider)
+    if legacy_file:
+        legacy_key = load_json(legacy_file, {}).get("key", "")
+        if legacy_key and legacy_key not in keys:
+            keys.append(legacy_key)
+    return keys
 
 
 # ---------------------------------------------------------------- utilities
@@ -624,6 +636,37 @@ def anthropic_json(cfg, prompt, system=None):
         on_result=lambda i, ok, err: record_usage(model, i, ok, err, "anthropic"))
 
 
+def _nim_json(provider, api_call, default_model, cfg, prompt, system=None):
+    keys = provider_keys(provider)
+    if not keys:
+        raise RuntimeError(f"no {provider} API key added")
+    model = cfg.get("script_models", {}).get(provider) or default_model
+    messages = ([{"role": "system", "content": system}] if system else []) + [
+        {"role": "user", "content": prompt + "\nReturn a JSON object only."}]
+    last_error = None
+    for index, key in enumerate(keys):
+        try:
+            text = api_call(key, model, messages, max_tokens=4096)
+            result = _json_from_text(text)
+        except Exception as exc:
+            last_error = str(exc)[:180]
+            record_usage(model, index, False, last_error, provider)
+            print(f"      {provider} key {index + 1} failed ({last_error}); trying next key")
+            continue
+        record_usage(model, index, True, "", provider)
+        return result
+    raise RuntimeError(f"{provider} API error: {last_error or 'all keys failed'}")
+
+
+def nvidia_json(cfg, prompt, system=None):
+    return _nim_json("nvidia", nvidia_chat_completion, DEFAULT_NVIDIA_MODEL, cfg, prompt, system)
+
+
+def freemodel_json(cfg, prompt, system=None):
+    return _nim_json("freemodel", freemodel_chat_completion, DEFAULT_FREEMODEL_MODEL,
+                     cfg, prompt, system)
+
+
 # OpenAI-compatible chat endpoints. Pollinations works with no key at all, so it is the
 # last-resort free backup that keeps videos coming when Gemini is out of quota.
 COMPAT_URLS = {"groq": "https://api.groq.com/openai/v1/chat/completions",
@@ -751,6 +794,7 @@ def compat_json(provider, cfg, prompt, system=None):
 
 
 SCRIPT_PROVIDERS = {"gemini": gemini_text_any, "openai": openai_json, "anthropic": anthropic_json,
+                    "nvidia": nvidia_json, "freemodel": freemodel_json,
                     "groq": lambda c, p, s=None: compat_json("groq", c, p, s),
                     "openrouter": lambda c, p, s=None: compat_json("openrouter", c, p, s),
                     "pollinations": lambda c, p, s=None: compat_json("pollinations", c, p, s)}
@@ -995,8 +1039,32 @@ def openai_image(prompt, out_path, cfg):
     raise RuntimeError(f"openai image: {last_err}")
 
 
+def nvidia_image(prompt, out_path, cfg):
+    from io import BytesIO
+    from PIL import Image
+
+    model = cfg.get("image_models", {}).get("nvidia") or DEFAULT_NVIDIA_IMAGE_MODEL
+    keys = provider_keys("nvidia")
+    if not keys:
+        raise RuntimeError("no NVIDIA API key added")
+    last_error = None
+    for index, key in enumerate(keys):
+        try:
+            image_data = nvidia_generate_image(key, model, prompt)
+            with Image.open(BytesIO(image_data)) as image:
+                image.convert("RGB").save(out_path, format="PNG")
+        except Exception as exc:
+            last_error = str(exc)[:180]
+            record_usage(model, index, False, last_error, "nvidia")
+            print(f"      NVIDIA image key {index + 1} failed ({last_error}); trying next key")
+            continue
+        record_usage(model, index, True, "", "nvidia")
+        return
+    raise RuntimeError(f"NVIDIA image API error: {last_error or 'all keys failed'}")
+
+
 AI_IMAGE_PROVIDERS = {"pollinations": pollinations_image, "gemini": gemini_image,
-                      "openai": openai_image}
+                      "openai": openai_image, "nvidia": nvidia_image}
 
 
 def get_visual(scene, out_path, cfg):
@@ -1309,9 +1377,13 @@ def make_script(cfg, niche, topic, mock, custom_instruction=""):
         f"\"tags\": [15 tags], \"scenes\": [{{\"narration\": \"...\", \"image_prompt\": \"...\", \"search_query\": \"...\"}}]}}"
     )
     def ok(d):
-        sc = d.get("scenes") if isinstance(d, dict) else None
-        return bool(d.get("title") and isinstance(sc, list) and len(sc) >= 3
-                    and all(isinstance(x, dict) and (x.get("narration") or x.get("text")) for x in sc))
+        if not isinstance(d, dict):
+            return False
+        sc = d.get("scenes")
+        return bool(d.get("title") and d.get("description") and isinstance(sc, list)
+                    and len(sc) == n_scenes
+                    and all(isinstance(x, dict) and (x.get("narration") or x.get("text"))
+                            and x.get("image_prompt") for x in sc))
     return llm_json(cfg, prompt, check=ok)
 
 
@@ -1321,6 +1393,30 @@ def placeholder_image(out_path, w=1080, h=1920, seed=0):
     d = ImageDraw.Draw(img)
     d.rectangle([100, 800, w - 100, 1100], fill=(240, 200, 80))
     img.save(out_path)
+
+
+def _valid_image(path):
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            image.verify()
+        return True
+    except Exception:
+        return False
+
+
+def _valid_video(path):
+    try:
+        return Path(path).exists() and ffprobe_duration(Path(path)) > 0
+    except Exception:
+        return False
+
+
+def _save_run_state(path, run_state, stage=None):
+    if stage:
+        run_state["stage"] = stage
+    run_state["updated_at"] = time.time()
+    save_json(path, run_state)
 
 
 def apply_channel(cfg, channel_id):
@@ -1393,9 +1489,21 @@ def main():
     out_dir = OUT_ROOT / args.date
     out_dir.mkdir(parents=True, exist_ok=True)
     final_mp4 = out_dir / "final.mp4"
-    if final_mp4.exists():
+    script_path = out_dir / "script.json"
+    run_state_path = out_dir / "run_state.json"
+    run_state = load_json(run_state_path, {})
+    if not isinstance(run_state, dict):
+        run_state = {}
+    existing_metadata = load_json(out_dir / "metadata.json", {})
+    if (_valid_video(final_mp4) and isinstance(existing_metadata, dict)
+            and existing_metadata.get("title") and existing_metadata.get("duration_sec")):
+        run_state["completed"] = True
+        _save_run_state(run_state_path, run_state, "complete")
         print(f"ALREADY_DONE: {final_mp4}")
         return
+    run_state.setdefault("started_at", time.time())
+    run_state["completed"] = False
+    _save_run_state(run_state_path, run_state, run_state.get("stage") or "topic")
 
     # Apply custom scene count override (for batch jobs with long videos)
     if args.scenes > 0:
@@ -1418,25 +1526,50 @@ def main():
     print(f"      render: {' → '.join(render_order)}")
 
     write_progress(cid, "topic", "Picking topic...")
-    print("[1/6] picking topic ...")
-    if args.topic:
-        # Custom topic provided — skip topic picking
-        niche = cfg["niches"][0] if cfg.get("niches") else "mixed"
-        topic = args.topic
-        print(f"      custom topic={topic!r}")
-    else:
-        niche, topic = pick_topic(cfg, state, args.mock)
-        print(f"      niche={niche} topic={topic!r}")
+    niche = run_state.get("niche")
+    topic = run_state.get("topic")
+    script = load_json(script_path, {})
+    if not niche or not topic:
+        if isinstance(script, dict) and script.get("title") and isinstance(script.get("scenes"), list):
+            niche = niche or script.get("niche") or (cfg["niches"][0] if cfg.get("niches") else "mixed")
+            topic = topic or script.get("topic") or script["title"]
+            print(f"      resuming saved script for topic={topic!r}")
+        else:
+            print("[1/6] picking topic ...")
+            if args.topic:
+                niche = cfg["niches"][0] if cfg.get("niches") else "mixed"
+                topic = args.topic
+                print(f"      custom topic={topic!r}")
+            else:
+                niche, topic = pick_topic(cfg, state, args.mock)
+        run_state.update({"niche": niche, "topic": topic})
+        _save_run_state(run_state_path, run_state, "script")
+    print(f"      niche={niche} topic={topic!r}")
 
     write_progress(cid, "script", "Writing script...")
-    print("[2/6] writing script ...")
-    script = make_script(cfg, niche, topic, args.mock, custom_instruction=args.custom_instruction)
+    script_valid = (
+        isinstance(script, dict)
+        and isinstance(script.get("title"), str) and bool(script["title"].strip())
+        and isinstance(script.get("description"), str) and bool(script["description"].strip())
+        and isinstance(script.get("scenes"), list)
+        and len(script["scenes"]) == cfg["scene_count"]
+        and all(isinstance(scene, dict) and any(
+            isinstance(scene.get(field), str) and scene[field].strip()
+            for field in ("narration", "naration", "text", "image_prompt"))
+                for scene in script["scenes"])
+    )
+    if not script_valid:
+        print("[2/6] writing script ...")
+        script = make_script(cfg, niche, topic, args.mock, custom_instruction=args.custom_instruction)
     # tolerate Gemini key typos (e.g. "naration") and missing search queries
     for sc in script.get("scenes", []):
         if "narration" not in sc:
             sc["narration"] = sc.get("naration") or sc.get("text") or sc.get("image_prompt", "")
         sc["search_query"] = sc.get("search_query") or sc.get("image_prompt") or sc.get("naration") or sc.get("narration", "")
-    save_json(out_dir / "script.json", script)
+    if not isinstance(script.get("tags"), list):
+        script["tags"] = []
+    save_json(script_path, script)
+    _save_run_state(run_state_path, run_state, "voiceover")
 
     num_scenes = len(script["scenes"])
     lang = cfg.get("language", "en")
@@ -1451,14 +1584,28 @@ def main():
     def _gen_voiceover(i, sc):
         mp3 = out_dir / f"voice_{i}.mp3"
         bjson = out_dir / f"voice_{i}.words.json"
-        make_tts(sc["narration"], voice, mp3, bjson)
-        d = ffprobe_duration(mp3)
         words = load_json(bjson, [])
+        try:
+            d = ffprobe_duration(mp3) if mp3.exists() else 0
+        except Exception:
+            d = 0
+        if d <= 0 or not isinstance(words, list) or not words:
+            mp3.unlink(missing_ok=True)
+            bjson.unlink(missing_ok=True)
+            make_tts(sc["narration"], voice, mp3, bjson)
+            d = ffprobe_duration(mp3)
+            words = load_json(bjson, [])
+        if d <= 0 or not isinstance(words, list) or not words:
+            raise RuntimeError(f"voiceover scene {i + 1} produced no usable audio")
         print(f"      voiceover {i} done: {d:.1f}s")
         return i, mp3, d, words
 
     def _gen_image(i, sc):
         img = out_dir / f"img_{i}.png"
+        if _valid_image(img):
+            sources = run_state.get("image_sources", [])
+            return i, sources[i] if isinstance(sources, list) and len(sources) > i else "cached"
+        img.unlink(missing_ok=True)
         if args.mock:
             placeholder_image(img, seed=i)
             src = "placeholder"
@@ -1469,7 +1616,9 @@ def main():
 
     def _gen_scene_video(i, img_path, dur):
         sv = out_dir / f"scene_{i}.mp4"
-        xfade_val = 0  # calculated later
+        if _valid_video(sv):
+            return i, sv
+        sv.unlink(missing_ok=True)
         scene_video(img_path, dur, sv, vcfg, zoom_in=(i % 2 == 0),
                     fade_in=(i == 0), fade_out=(i == num_scenes - 1))
         print(f"      scene clip {i + 1} done")
@@ -1491,6 +1640,7 @@ def main():
             scene_words[i] = words
             done_count += 1
             write_progress(cid, "voiceover", f"Voiceover {done_count}/{num_scenes}", total_scenes=num_scenes, done_scenes=done_count)
+    _save_run_state(run_state_path, run_state, "images")
 
     # Calculate slots and xfade before image/video generation
     n = num_scenes
@@ -1510,6 +1660,8 @@ def main():
             image_sources[i] = src
             done_count += 1
             write_progress(cid, "images", f"Image {done_count}/{num_scenes}", total_scenes=num_scenes, done_scenes=done_count)
+    run_state["image_sources"] = image_sources
+    _save_run_state(run_state_path, run_state, "video")
 
     # Phase 3: Generate all scene videos in parallel
     write_progress(cid, "video", "Assembling scene clips (parallel)...")
@@ -1524,7 +1676,9 @@ def main():
             done_count += 1
             write_progress(cid, "video", f"Scene clip {done_count}/{num_scenes}", total_scenes=num_scenes, done_scenes=done_count)
     silent_video = out_dir / "video_noaudio.mp4"
-    join_scenes(scene_vids, slots, xfade, silent_video, vcfg["fps"], vcfg.get("transition", "fade"))
+    if not _valid_video(silent_video):
+        silent_video.unlink(missing_ok=True)
+        join_scenes(scene_vids, slots, xfade, silent_video, vcfg["fps"], vcfg.get("transition", "fade"))
 
     voice_audio = out_dir / "voice_full.mp3"
     concat_audio(scene_mp3s, gap=GAP, out_path=voice_audio)
@@ -1540,9 +1694,14 @@ def main():
     ass_file = out_dir / "captions.ass"
     build_ass(cfg["caption"], vcfg, scene_words, slots, ass_file)
 
-    render_used = render_backends.render_final(
-        cfg, FFMPEG, provider_keys("rendi"), silent_video, full_audio, ass_file, final_mp4,
-        tag=out_dir.name, watermark_text=channel.get("watermark_text") if channel else None)
+    if not _valid_video(final_mp4):
+        final_mp4.unlink(missing_ok=True)
+        render_used = render_backends.render_final(
+            cfg, FFMPEG, provider_keys("rendi"), silent_video, full_audio, ass_file, final_mp4,
+            tag=out_dir.name, watermark_text=channel.get("watermark_text") if channel else None)
+        run_state["rendered_with"] = render_used
+    else:
+        render_used = run_state.get("rendered_with", "cached")
     print(f"      final render done ({render_used})")
 
     write_progress(cid, "metadata", "Writing metadata...")
@@ -1569,6 +1728,9 @@ def main():
     state["run_count"] += 1
     state.setdefault("used_topics", []).append(topic)
     save_json(state_file, state)
+    run_state["completed"] = True
+    run_state["last_error"] = ""
+    _save_run_state(run_state_path, run_state, "complete")
     write_progress(cid, "done", f"Done: {metadata['duration_sec']}s")
     print(f"DONE: {final_mp4} ({metadata['duration_sec']}s)")
 

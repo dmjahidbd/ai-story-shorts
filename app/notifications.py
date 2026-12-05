@@ -54,6 +54,8 @@ def public_status(settings):
             "username": email.get("username", ""),
             "sender": email.get("sender", ""),
             "recipient": email.get("recipient", ""),
+            "use_ssl": bool(email.get("use_ssl")),
+            "password_saved": bool(email.get("password")),
         },
         "telegram": {
             "enabled": bool(telegram.get("enabled")),
