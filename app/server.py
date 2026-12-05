@@ -1,18 +1,16 @@
 #!/usr/bin/env python3
 """AI Story Shorts — Mac control panel backend.
 
-Serves the web UI at http://localhost:8000, runs the video pipeline per
-channel on its own schedule, and uploads finished videos to the YouTube
-channel they were made for.
+Serves the web UI at http://localhost:8000, runs the video pipeline on a
+schedule, and uploads finished videos to YouTube via your own OAuth token.
 """
 import json
 import os
 import subprocess
-import sys
 import threading
 import time
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 
 
@@ -31,57 +29,29 @@ _fix_path()
 from fastapi import FastAPI
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
+from freemodel_api import DEFAULT_FREEMODEL_MODEL, chat_completion as freemodel_chat_completion
+from nvidia_api import (DEFAULT_NVIDIA_IMAGE_MODEL, DEFAULT_NVIDIA_MODEL,
+                        chat_completion)
+import notifications
 
 ROOT = Path(__file__).resolve().parent          # .../ai-story-shorts/app
-sys.path.insert(0, str(ROOT))
-from pipeline import LANG_NAMES, DEFAULT_MODELS, DEFAULT_IMAGE_MODELS, FFMPEG, load_config  # noqa: E402
-import render_backends  # noqa: E402
-
 OUT = ROOT / "output"
-CONFIG_FILE = ROOT / "config.json"
 KEYS_FILE = ROOT / "keys.json"
 UPLOADS_FILE = ROOT / "uploads.json"
 CHANNELS_FILE = ROOT / "channels.json"
-SCHEDULE_FILE = ROOT / "schedule.json"
 STATIC = ROOT / "static"
 CLIENT_SECRET = ROOT / "client_secret.json"
-# optional Google "Web application" OAuth client: lets the VPS sign in fully automatically
-CLIENT_SECRET_WEB = ROOT / "client_secret_web.json"
+TOKEN_FILE = ROOT / "token.json"
+NVIDIA_KEY_FILE = ROOT / "nvidia_api_key.json"
+FREEMODEL_KEY_FILE = ROOT / "freemodel_api_key.json"
+NOTIFICATIONS_FILE = ROOT / "notifications.json"
+NOTIFICATION_STATE_FILE = ROOT / "notification_state.json"
 
-INTERVAL_OPTIONS = [15, 30, 60, 120, 180, 360, 720, 1440, 2880, 10080]
-PROVIDERS = {
-    "gemini": {"label": "Google Gemini", "uses": ["script", "image"],
-               "url": "https://aistudio.google.com/apikey"},
-    "openai": {"label": "OpenAI", "uses": ["script", "image"],
-               "url": "https://platform.openai.com/api-keys"},
-    "anthropic": {"label": "Anthropic Claude", "uses": ["script"],
-                  "url": "https://console.anthropic.com/settings/keys"},
-    "pexels": {"label": "Pexels (stock photos)", "uses": ["image"],
-               "url": "https://www.pexels.com/api/"},
-    "rendi": {"label": "Rendi (cloud FFmpeg)", "uses": ["video rendering"],
-              "url": "https://app.rendi.dev/"},
-    "groq": {"label": "Groq (free tier, Llama)", "uses": ["script"],
-             "url": "https://console.groq.com/keys"},
-    "openrouter": {"label": "OpenRouter (free models)", "uses": ["script"],
-                   "url": "https://openrouter.ai/settings/keys"},
-    "pollinations": {"label": "Pollinations (free; key optional, removes image limit)",
-                     "uses": ["script", "image"], "url": "https://enter.pollinations.ai/"},
-}
-RENDER_BACKENDS = {
-    "auto": "Auto — this computer if its ffmpeg can, else Rendi, else my server",
-    "local": "This computer (Mac or VPS ffmpeg — free)",
-    "rendi": "Rendi cloud FFmpeg (Rendi key)",
-    "remote": "My own server / VPS",
-}
-SCRIPT_PROVIDERS = ["gemini", "pollinations", "groq", "openrouter", "openai", "anthropic"]
-KEYLESS = {"pollinations"}   # works with no key at all
-IMAGE_PROVIDERS = {
-    "stock": "Stock photos (Pexels if key added, else Openverse) — free",
-    "pollinations": "AI images · Pollinations — free (no key: ~1 image/45 s; add free key = faster)",
-    "gemini": "AI images · Gemini — needs paid Gemini plan",
-    "openai": "AI images · OpenAI — paid OpenAI key",
-}
+INTERVAL_OPTIONS = [15, 30, 60, 120, 360, 720, 1440]
+PIPELINE_ATTEMPTS = 3
+PIPELINE_RETRY_DELAY_SECONDS = 5
+UPLOAD_RETRY_INTERVAL_SECONDS = 900
 
 
 def load_json(p, default):
@@ -96,827 +66,677 @@ def save_json(p, obj):
 
 
 def cfg():
-    return load_config()      # defaults (git) + this machine's config.json
+    return load_json(ROOT / "config.json", {})
 
 
-def mask(k):
-    return k[:6] + "..." + k[-4:] if len(k) > 12 else "***"
-
-
-# ---------------------------------------------------------------- keys
-def all_keys():
-    keys = load_json(KEYS_FILE, [])
-    for k in keys:
-        k.setdefault("provider", "gemini")
-    return keys
-
-
-def keys_for(provider):
-    return [k for k in all_keys() if k["provider"] == provider]
-
-
-def has_script_key():
-    return True   # Pollinations needs no key, so script writing always has a free fallback
-
-
-def curl_json(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    try:
-        return json.loads(r.stdout), None
-    except json.JSONDecodeError:
-        return None, (r.stdout or r.stderr or "no response")[:200]
-
-
-def test_provider_key(provider, key):
-    """Live-check a key with a cheap request. Returns (ok, error)."""
-    if provider == "gemini":
-        data, err = curl_json([
-            "curl", "-sS", "--max-time", "120", "-X", "POST",
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
-            "-H", "Content-Type: application/json", "-H", f"x-goog-api-key: {key}",
-            "-d", json.dumps({"contents": [{"parts": [{"text": "Reply with the word OK only."}]}]})])
-        if err:
-            return False, err
-        return (False, data["error"].get("message", "")[:200]) if data.get("error") else (True, "")
-    if provider == "openai":
-        data, err = curl_json(["curl", "-sS", "--max-time", "30", "https://api.openai.com/v1/models",
-                               "-H", f"Authorization: Bearer {key}"])
-        if err:
-            return False, err
-        return (False, data["error"].get("message", "")[:200]) if data.get("error") else (True, "")
-    if provider == "anthropic":
-        import claude_provider
-        return claude_provider.test_key(key)
-    if provider == "rendi":
-        return render_backends.rendi_test_key(key)
-    if provider in ("groq", "openrouter"):
-        url = {"groq": "https://api.groq.com/openai/v1/models",
-               "openrouter": "https://openrouter.ai/api/v1/key"}[provider]
-        data, err = curl_json(["curl", "-sS", "--max-time", "30", url, "-H", f"Authorization: Bearer {key}"])
-        if err:
-            return False, err
-        return (False, str(data["error"])[:200]) if data.get("error") else (True, "")
-    if provider == "pollinations":
-        return True, ""
-    if provider == "pexels":
-        data, err = curl_json(["curl", "-sS", "--max-time", "30", "-H", f"Authorization: {key}",
-                               "https://api.pexels.com/v1/search?query=ocean&per_page=1"])
-        if err:
-            return False, "invalid Pexels key"
-        return (True, "") if "photos" in data else (False, str(data.get("error", data))[:200])
-    return False, "unknown provider"
-
-
-# ---------------------------------------------------------------- channels
-CHANNEL_DEFAULTS = {
-    "youtube": True, "enabled": True, "niche": "mixed", "custom_niche": "",
-    "language": "en", "interval_minutes": 1440, "privacy": "public",
-    "made_for_kids": False, "script_provider": "", "image_provider": "", "length": "long",
-}
-LENGTH_OPTIONS = {"short": "Short · ~30 s (6 scenes)", "medium": "Medium · ~45 s (9 scenes)",
-                  "long": "Long · ~60 s (12 scenes)"}
-MUSIC_MODES = {"auto": "My music if uploaded, else soft ambient pad", "library": "Only my uploaded music",
-               "ambient": "Generated ambient pad", "off": "No background music"}
-MUSIC_DIR = ROOT / "music"
-
-
-def load_channels():
-    chs = load_json(CHANNELS_FILE, [])
-    for ch in chs:
-        for k, v in CHANNEL_DEFAULTS.items():
-            ch.setdefault(k, v)
-        if ch.get("youtube") and not ch.get("token_file"):
-            ch["token_file"] = f"token_{ch['id']}.json"
-    return chs
-
-
-def save_channels(chs):
-    clean = [{k: v for k, v in ch.items() if k not in ("connected", "next_run")} for ch in chs]
-    save_json(CHANNELS_FILE, clean)
-
-
-def get_channel(cid):
-    return next((c for c in load_channels() if c["id"] == cid), None)
-
-
-def is_connected(ch):
-    return bool(ch.get("youtube") and ch.get("token_file") and (ROOT / ch["token_file"]).exists())
-
-
-def migrate():
-    """One-time upgrade from the single-channel layout: give every channel its
-    own settings (copied from the old global ones) and ensure one profile exists."""
-    c = cfg()
-    chs = load_channels()
-    raw = load_json(CHANNELS_FILE, [])
-    changed = False
-    mode = c.get("upload_mode", "offline")
-    for ch, r in zip(chs, raw):
-        if "niche" not in r:   # pre-upgrade channel
-            ch.update(niche=c.get("channel_niche", "mixed"), language=c.get("language", "en"),
-                      interval_minutes=c.get("interval_minutes", 1440),
-                      enabled=(mode == ch["id"]))
-            changed = True
-    pre_upgrade = bool(raw) and all("niche" not in r for r in raw)
-    if not chs or (pre_upgrade and mode == "offline"):   # was saving videos offline
-        chs.append(dict(CHANNEL_DEFAULTS, id=uuid.uuid4().hex[:6], name="My Mac (no upload)",
-                        youtube=False, token_file=None, niche=c.get("channel_niche", "mixed"),
-                        language=c.get("language", "en"),
-                        interval_minutes=c.get("interval_minutes", 1440)))
-        changed = True
-    if changed:
-        save_channels(chs)
-
-
-# ---------------------------------------------------------------- state & queue
+# ---------------------------------------------------------------- state
 class State:
     def __init__(self):
         self.lock = threading.Lock()
-        self.running = None        # channel id being generated
-        self.proc = None
-        self.cancelled = False
-        self.queue = []            # [(channel_id, trigger)]
+        self.running = False
         self.last_run = None
-        self.last_outcome = None
+        self.next_run = time.time() + 60
+        self.last_outcome = None   # "ok" | "failed: <msg>"
+        self.last_upload_error = ""
+        self.uploading = False
+        self.next_upload_retry = time.time() + UPLOAD_RETRY_INTERVAL_SECONDS
         self.logs = []
 
     def log(self, line):
         stamp = datetime.now().strftime("%H:%M:%S")
         with self.lock:
             self.logs.append(f"[{stamp}] {line}")
-            self.logs = self.logs[-400:]
+            self.logs = self.logs[-300:]
 
 
 S = State()
 
 
-def next_runs():
-    return load_json(SCHEDULE_FILE, {})
+# ---------------------------------------------------------------- pipeline
+def active_keys():
+    return load_json(KEYS_FILE, [])
 
 
-def set_next_run(cid, ts):
-    nr = next_runs()
-    nr[cid] = ts
-    save_json(SCHEDULE_FILE, nr)
+def nvidia_key():
+    return load_json(NVIDIA_KEY_FILE, {}).get("key", "")
 
 
-def enqueue(cid, trigger):
-    with S.lock:
-        if S.running == cid or any(q[0] == cid for q in S.queue):
-            return False
-        S.queue.append((cid, trigger))
-    return True
+def freemodel_key():
+    return load_json(FREEMODEL_KEY_FILE, {}).get("key", "")
 
 
-def run_pipeline(cid, trigger):
-    ch = get_channel(cid)
-    if not ch:
-        return
-    S.running, S.cancelled, S.last_run = cid, False, time.time()
+def save_nvidia_key(key):
+    fd = os.open(NVIDIA_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as key_file:
+        json.dump({"key": key}, key_file)
+    os.chmod(NVIDIA_KEY_FILE, 0o600)
+
+
+def save_freemodel_key(key):
+    fd = os.open(FREEMODEL_KEY_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as key_file:
+        json.dump({"key": key}, key_file)
+    os.chmod(FREEMODEL_KEY_FILE, 0o600)
+
+
+def _configured_notification_settings():
+    return notifications.load_settings(NOTIFICATIONS_FILE)
+
+
+def _safe_log_text(text):
+    secrets = [nvidia_key(), freemodel_key()]
+    secrets.extend(item.get("key", "") for item in active_keys() if isinstance(item, dict))
+    for secret in secrets:
+        if secret:
+            text = text.replace(secret, "[redacted]")
+    return text
+
+
+def notify_failure(event_id, subject, body):
+    """Send a rate-limited terminal failure alert without exposing credentials."""
+    settings = _configured_notification_settings()
+    enabled = any(item.get("enabled") for item in settings.values())
+    if not enabled:
+        S.log("critical failure notification not sent — configure a notification channel in Settings")
+        return []
+    sent = load_json(NOTIFICATION_STATE_FILE, {})
+    now = time.time()
+    last_sent = sent.get(event_id, 0) if isinstance(sent, dict) else 0
+    if now - last_sent < 6 * 60 * 60:
+        S.log("failure alert already sent recently; suppressing duplicate notification")
+        return []
+    safe_body = _safe_log_text(body)[:1500]
     try:
-        if not has_script_key():
-            S.log("no AI key for script writing — add a Gemini, OpenAI or Claude key in the panel")
-            S.last_outcome = "failed: no API key"
-            return
-        folder = f"{datetime.now():%Y-%m-%d_%H%M}_{cid}"
-        S.log(f"generation started for '{ch['name']}' ({trigger})")
-        env = os.environ.copy()
-        env.pop("GEMINI_KEYS", None)   # pipeline reads keys.json itself
-        S.proc = subprocess.Popen(
-            [sys.executable, "-u", str(ROOT / "pipeline.py"), "--channel", cid, "--date", folder],
-            cwd=str(ROOT), env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        for line in S.proc.stdout:
-            line = line.rstrip()
-            if line and "HTTPS proxies" not in line:
-                S.log(line)
-        rc = S.proc.wait()
-        if S.cancelled:
-            S.log(f"generation for '{ch['name']}' cancelled")
-            S.last_outcome = "cancelled"
-        elif rc == 0:
-            S.log(f"generation finished OK ({ch['name']})")
-            S.last_outcome = "ok"
-            upload_one(OUT / folder)
+        results = notifications.send_alert(settings, subject, safe_body)
+    except Exception as exc:
+        S.log(f"failure notification handler error: {_safe_log_text(str(exc))[:160]}")
+        return []
+    successes = [result["channel"] for result in results if result.get("ok")]
+    for result in results:
+        if result.get("ok"):
+            S.log(f"failure notification sent via {result['channel']}")
         else:
-            S.log(f"generation FAILED (exit {rc})")
-            S.last_outcome = f"failed ({ch['name']})"
-    except Exception as e:
-        S.log(f"generation error: {e}")
-        S.last_outcome = f"failed: {e}"
-    finally:
-        S.proc = None
-        S.running = None
-        ch = get_channel(cid)
-        if ch:
-            set_next_run(cid, time.time() + ch["interval_minutes"] * 60)
-
-
-def worker_loop():
-    while True:
-        job = None
-        with S.lock:
-            if S.running is None and S.queue:
-                job = S.queue.pop(0)
-        if job:
-            run_pipeline(*job)
-        time.sleep(2)
-
-
-def scheduler_loop():
-    while True:
+            S.log(f"failure notification via {result['channel']} failed: {result.get('error', 'unknown error')}")
+    if successes:
+        if not isinstance(sent, dict):
+            sent = {}
+        sent[event_id] = now
         try:
-            nr = next_runs()
-            now = time.time()
-            for ch in load_channels():
-                if not ch.get("enabled"):
-                    continue
-                due = nr.get(ch["id"])
-                if due is None:   # first time: wait one interval (use "Generate now" to start sooner)
-                    set_next_run(ch["id"], now + ch["interval_minutes"] * 60)
-                elif now >= due:
-                    if enqueue(ch["id"], "scheduled"):
-                        set_next_run(ch["id"], now + ch["interval_minutes"] * 60)
-        except Exception as e:
-            S.log(f"scheduler error: {e}")
-        time.sleep(20)
+            save_json(NOTIFICATION_STATE_FILE, sent)
+        except OSError as exc:
+            S.log(f"could not save notification rate-limit state: {exc}")
+    return results
+
+
+def _clear_notification(event_id):
+    sent = load_json(NOTIFICATION_STATE_FILE, {})
+    if isinstance(sent, dict) and event_id in sent:
+        sent.pop(event_id, None)
+        save_json(NOTIFICATION_STATE_FILE, sent)
+
+
+def find_unfinished_run_date():
+    if not OUT.exists():
+        return None
+    for date_dir in sorted((path for path in OUT.iterdir() if path.is_dir()), key=lambda path: path.name):
+        progress = load_json(date_dir / "run_state.json", {})
+        if isinstance(progress, dict) and progress and not progress.get("completed"):
+            return date_dir.name
+    return None
+
+
+def has_pending_uploads():
+    if cfg().get("upload_mode", "offline") == "offline" or not OUT.exists():
+        return False
+    uploads = load_json(UPLOADS_FILE, {})
+    if not isinstance(uploads, dict):
+        uploads = {}
+    return any(
+        d.is_dir()
+        and (d.name not in uploads or (isinstance(uploads.get(d.name), dict)
+                                      and uploads[d.name].get("offline")))
+        and (d / "final.mp4").exists()
+        and (d / "metadata.json").exists()
+        for d in OUT.iterdir()
+    )
+
+
+def run_pipeline(trigger="manual"):
+    with S.lock:
+        if S.running:
+            return
+        S.running = True
+    S.last_run = time.time()
+    S.last_outcome = "running"
+    try:
+        settings = cfg()
+        provider = settings.get("script_provider", "gemini")
+        if provider not in {"gemini", "nvidia", "freemodel"}:
+            raise RuntimeError(f"unknown script provider: {provider}")
+        S.log(f"generation started ({trigger})")
+        env = os.environ.copy()
+        for secret_name in ("GEMINI_KEYS", "NVIDIA_API_KEY", "FREEMODEL_API_KEY"):
+            env.pop(secret_name, None)
+        keys = active_keys()
+        gemini_keys = [item.get("key", "") for item in keys if isinstance(item, dict) and item.get("key")]
+        nvidia_api_key = nvidia_key()
+        freemodel_api_key = freemodel_key()
+        if gemini_keys:
+            env["GEMINI_KEYS"] = ",".join(gemini_keys)
+        if nvidia_api_key:
+            env["NVIDIA_API_KEY"] = nvidia_api_key
+        if freemodel_api_key:
+            env["FREEMODEL_API_KEY"] = freemodel_api_key
+        if not (gemini_keys or nvidia_api_key or freemodel_api_key):
+            raise RuntimeError("no text-generation API keys are configured")
+
+        unfinished_run_date = find_unfinished_run_date()
+        run_date = unfinished_run_date or date.today().isoformat()
+        if unfinished_run_date:
+            S.log(f"resuming unfinished video run for {run_date}; it will remain ahead of new videos")
+        import sys
+        command = [sys.executable, str(ROOT / "pipeline.py"), "--date", run_date]
+        output_tail = []
+        last_rc = None
+        for attempt in range(1, PIPELINE_ATTEMPTS + 1):
+            if attempt > 1:
+                S.log(f"retrying the same video run ({attempt}/{PIPELINE_ATTEMPTS})")
+            proc = subprocess.Popen(
+                command, cwd=str(ROOT), env=env,
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            for line in proc.stdout:
+                line = line.rstrip()
+                if line and "HTTPS proxies" not in line:
+                    line = _safe_log_text(line)
+                    output_tail.append(line)
+                    output_tail = output_tail[-30:]
+                    S.log(line)
+            last_rc = proc.wait()
+            if last_rc == 0:
+                break
+            S.log(f"generation attempt {attempt} failed (exit {last_rc})")
+            if attempt < PIPELINE_ATTEMPTS:
+                time.sleep(PIPELINE_RETRY_DELAY_SECONDS * attempt)
+
+        if last_rc == 0:
+            S.log("generation finished OK")
+            _clear_notification(f"generation:{run_date}")
+            upload_pending()
+            if S.last_upload_error:
+                S.last_outcome = f"failed: upload pending — {S.last_upload_error}"
+                S.next_upload_retry = time.time() + UPLOAD_RETRY_INTERVAL_SECONDS
+            else:
+                S.last_outcome = "ok"
+        else:
+            run_state = load_json(OUT / run_date / "run_state.json", {})
+            stage = run_state.get("stage", "startup") if isinstance(run_state, dict) else "startup"
+            details = "\n".join(output_tail[-8:]) or f"pipeline exited with code {last_rc}"
+            S.last_outcome = f"failed: {stage} — {details[-240:]}"
+            S.log("generation FAILED after retries; saved progress will be resumed before a new video")
+            notify_failure(
+                f"generation:{run_date}",
+                "Shorts Studio: video generation failed",
+                f"Video run {run_date} stopped during {stage} after {PIPELINE_ATTEMPTS} attempts. "
+                "Its saved progress will be retried before a new video starts.\n\n"
+                f"Recent log:\n{details}",
+            )
+    except Exception as e:
+        message = _safe_log_text(str(e))
+        S.log(f"generation error: {message}")
+        S.last_outcome = f"failed: {message}"
+        run_date = find_unfinished_run_date() or date.today().isoformat()
+        notify_failure(f"generation:{run_date}", "Shorts Studio: video generation failed",
+                       f"Video run {run_date} could not start or complete.\n{message}")
+    finally:
+        with S.lock:
+            S.running = False
+        interval = cfg().get("interval_minutes", 60) * 60
+        S.next_run = time.time() + interval
 
 
 # ---------------------------------------------------------------- youtube
-def upload_one(date_dir: Path, force_channel=None):
+def channel_list():
+    chs = load_json(CHANNELS_FILE, [])
+    for ch in chs:
+        ch["connected"] = (ROOT / ch["token_file"]).exists()
+    return chs
+
+
+def upload_one(date_dir: Path):
     uploads = load_json(UPLOADS_FILE, {})
+    if not isinstance(uploads, dict):
+        uploads = {}
     day = date_dir.name
-    if not (date_dir / "final.mp4").exists():
+    mode = cfg().get("upload_mode", "offline")
+    existing_upload = uploads.get(day)
+    if (existing_upload and (not isinstance(existing_upload, dict)
+                             or not existing_upload.get("offline") or mode == "offline")) \
+            or not (date_dir / "final.mp4").exists():
         return None
-    if day in uploads and (uploads[day].get("youtube_id") or not force_channel):
-        return None
-    meta = load_json(date_dir / "metadata.json", {})
-    if not meta:
-        return None
-
-    cid = force_channel or meta.get("channel_id")
-    if not cid:   # video made before channels had their own settings
-        cid = cfg().get("upload_mode", "offline")
-    ch = get_channel(cid) if cid != "offline" else None
-    if not ch or not ch.get("youtube"):
-        uploads[day] = {"offline": True, "channel": ch["name"] if ch else None,
-                        "saved_at": datetime.now().isoformat()}
-        save_json(UPLOADS_FILE, uploads)
-        S.log(f"{day}: saved on this Mac (no YouTube upload for this channel)")
-        return "offline"
-    if not is_connected(ch):
-        S.log(f"{day}: upload skipped — channel '{ch['name']}' is not signed in")
-        return None
-
+    meta_path = date_dir / "metadata.json"
+    if not meta_path.exists():
+        S.last_upload_error = f"{day}: completed video metadata is missing"
+        S.log(f"upload blocked for {day}: {S.last_upload_error}; video remains pending")
+        notify_failure(f"upload:{day}:{mode}", "Shorts Studio: video metadata missing",
+                       f"Video {day} exists but has no metadata.json, so it cannot be uploaded. "
+                       "The video remains pending; resume generation to restore its metadata.")
+        return False
+    meta = load_json(meta_path, {})
+    if (not isinstance(meta, dict) or not isinstance(meta.get("title"), str)
+            or not meta.get("title", "").strip() or not isinstance(meta.get("tags", []), list)):
+        S.last_upload_error = f"{day}: metadata is missing required title or tags"
+        S.log(f"upload stopped for {day}: {S.last_upload_error}; video remains pending")
+        notify_failure(f"upload:{day}:{mode}", "Shorts Studio: video upload blocked",
+                       f"Video {day} could not be uploaded because its metadata is invalid. "
+                       "The video remains pending; inspect or regenerate its metadata.")
+        return False
     desc = meta.get("description", "")
     hashtags = " ".join(f"#{t.replace(' ', '')}" for t in meta.get("tags", [])[:3])
-    S.log(f"uploading {day} to '{ch['name']}' ({ch.get('privacy', 'public')}) ...")
+
+    if mode == "offline":
+        uploads[day] = {"offline": True, "saved_at": datetime.now().isoformat()}
+        save_json(UPLOADS_FILE, uploads)
+        S.log(f"{day}: saved on this Mac (offline mode — no upload)")
+        return "offline"
+
+    ch = next((c for c in load_json(CHANNELS_FILE, []) if c["id"] == mode), None)
+    if not ch or not (ROOT / ch["token_file"]).exists():
+        S.last_upload_error = f"channel '{mode}' is not connected"
+        S.log(f"{day}: upload failed — {S.last_upload_error}; video remains pending")
+        notify_failure(
+            f"upload:{day}:{mode}", "Shorts Studio: YouTube upload failed",
+            f"Video {day} is rendered but could not be uploaded because channel '{mode}' "
+            "is not connected. Reconnect that channel; the video remains pending.",
+        )
+        return False
+    S.log(f"uploading {day} to '{ch['name']}' ...")
     try:
         from youtube import upload_video
         vid = upload_video(
-            date_dir / "final.mp4", meta.get("title", day), f"{desc}\n\n#shorts {hashtags}",
-            meta.get("tags", [])[:15], token_file=ch["token_file"],
-            privacy=ch.get("privacy", "public"), made_for_kids=ch.get("made_for_kids", False))
-        uploads[day] = {"youtube_id": vid, "channel": ch["name"], "channel_id": ch["id"],
+            date_dir / "final.mp4",
+            meta.get("title", day),
+            f"{desc}\n\n#shorts {hashtags}",
+            meta.get("tags", [])[:15],
+            token_file=ch["token_file"],
+        )
+        uploads[day] = {"youtube_id": vid, "channel": ch["name"],
                         "uploaded_at": datetime.now().isoformat()}
         save_json(UPLOADS_FILE, uploads)
+        _clear_notification(f"upload:{day}:{mode}")
         S.log(f"uploaded {day} to {ch['name']}: https://youtu.be/{vid}")
         return vid
     except Exception as e:
-        S.log(f"upload failed: {e}")
-        return None
+        error = _safe_log_text(str(e))[:240]
+        S.last_upload_error = error
+        S.log(f"upload failed for {day}: {error}; video remains pending")
+        next_step = ("Reconnect this specific YouTube channel in Studio; Google reports that its "
+                     "OAuth refresh token is expired or revoked."
+                     if "invalid_grant" in error.lower()
+                     else "Check the YouTube error and reconnect the channel if authorization is involved.")
+        notify_failure(
+            f"upload:{day}:{mode}", "Shorts Studio: YouTube upload failed",
+            f"Video {day} is rendered but upload to '{ch['name']}' failed. The video remains "
+            f"pending. {next_step} Retry will happen automatically.\n\n"
+            f"Error: {error}",
+        )
+        return False
 
 
 def upload_pending():
     n = 0
-    if OUT.exists():
-        for d in sorted(OUT.iterdir()):
-            if d.is_dir() and upload_one(d) not in (None, "offline"):
-                n += 1
-    if n == 0:
-        S.log("no pending uploads")
-    return n
-
-
-# YouTube sign-in that works from any browser (VPS has no screen to open one on).
-# The OAuth client is a Google "Desktop app", which only allows http://localhost
-# redirects. On the Mac (panel opened via localhost) Google redirects straight back
-# here; on the VPS the browser lands on a localhost page that doesn't load and the
-# user pastes that address into the panel, which finishes the sign-in.
-YT_SCOPES = ["https://www.googleapis.com/auth/youtube.upload"]
-PASTE_REDIRECT = "http://localhost:8799/"
-_oauth = {}   # state -> (channel id, flow, started)
-
-
-def start_oauth(cid, request):
-    from google_auth_oauthlib.flow import Flow
-    host = (request.headers.get("host") or "").split(":")[0]
-    local = host in ("localhost", "127.0.0.1")
-    secret, auto = CLIENT_SECRET, local
-    if local:
-        redirect = f"http://{host}:{request.url.port or 80}/oauth2callback"
-    elif CLIENT_SECRET_WEB.exists():   # web client: Google returns straight to this site
-        secret, auto, redirect = CLIENT_SECRET_WEB, True, f"https://{host}/oauth2callback"
-    else:
-        redirect = PASTE_REDIRECT
-    flow = Flow.from_client_secrets_file(str(secret), scopes=YT_SCOPES, redirect_uri=redirect,
-                                         autogenerate_code_verifier=True)
-    url, state = flow.authorization_url(access_type="offline", prompt="consent")
-    now = time.time()
-    for k in [k for k, v in _oauth.items() if now - v[2] > 1800]:
-        _oauth.pop(k, None)
-    _oauth[state] = (cid, flow, now)
-    return {"ok": True, "auth_url": url, "mode": "auto" if auto else "paste",
-            "callback": f"https://{host}/oauth2callback"}
-
-
-def finish_oauth(text, cid=None):
-    from urllib.parse import urlparse, parse_qs
-    text = (text or "").strip()
-    q = parse_qs(urlparse(text).query) if "://" in text or text.startswith("localhost") else {}
-    if q.get("error"):
-        return {"ok": False, "error": f"Google said: {q['error'][0]}"}
-    code = (q.get("code") or [text if "://" not in text else ""])[0]
-    state = (q.get("state") or [None])[0]
-    entry = _oauth.get(state) if state else None
-    if not entry and cid:   # pasted only the code: use this channel's latest sign-in
-        cands = sorted((v for v in _oauth.values() if v[0] == cid), key=lambda v: v[2])
-        entry = cands[-1] if cands else None
-    if not entry:
-        return {"ok": False, "error": "sign-in expired — click Sign in to YouTube again"}
-    if not code:
-        return {"ok": False, "error": "no code found — paste the whole address from the browser"}
-    ch_id, flow, _ = entry
+    with S.lock:
+        if S.uploading:
+            return n
+        S.uploading = True
+    S.last_upload_error = ""
     try:
-        flow.fetch_token(code=code)
-    except Exception as e:
-        return {"ok": False, "error": f"Google rejected the code: {str(e)[:200]}"}
-    chs = load_channels()
-    ch = next((c for c in chs if c["id"] == ch_id), None)
-    if not ch:
-        return {"ok": False, "error": "unknown channel"}
-    ch["youtube"] = True
-    ch["token_file"] = ch.get("token_file") or f"token_{ch_id}.json"
-    (ROOT / ch["token_file"]).write_text(flow.credentials.to_json())
-    os.chmod(ROOT / ch["token_file"], 0o600)
-    save_channels(chs)
-    for k in [k for k, v in _oauth.items() if v[0] == ch_id]:
-        _oauth.pop(k, None)
-    S.log(f"YouTube connected for '{ch['name']}'")
-    return {"ok": True, "channel": ch["name"]}
+        if OUT.exists():
+            for d in sorted(OUT.iterdir()):
+                if not d.is_dir():
+                    continue
+                try:
+                    result = upload_one(d)
+                except Exception as exc:
+                    error = _safe_log_text(str(exc))[:240]
+                    S.last_upload_error = error
+                    S.log(f"upload processing failed for {d.name}: {error}; video remains pending")
+                    notify_failure(f"upload:{d.name}:unknown", "Shorts Studio: YouTube upload failed",
+                                   f"Video {d.name} could not be processed for upload and remains pending.\n{error}")
+                    result = False
+                if result is False:
+                    S.log("stopping upload queue at the first failure; later videos will wait")
+                    break
+                if result:
+                    n += 1
+        if n == 0 and not S.last_upload_error:
+            S.log("no pending uploads")
+        if S.last_upload_error:
+            S.next_upload_retry = time.time() + UPLOAD_RETRY_INTERVAL_SECONDS
+        elif n and S.last_outcome and S.last_outcome.startswith("failed: upload pending"):
+            S.last_outcome = "ok"
+        return n
+    finally:
+        with S.lock:
+            S.uploading = False
 
 
-def music_tracks():
-    if not MUSIC_DIR.exists():
-        return []
-    return sorted(p.name for p in MUSIC_DIR.iterdir()
-                  if p.suffix.lower() in (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac"))
-
-
-# ---------------------------------------------------------------- login
-# Enabled when STUDIO_PASSWORD_HASH is set (VPS). Format: "pbkdf2$<iters>$<salt_hex>$<hash_hex>";
-# make one with:  python3 server.py --hash-password
-# Without it (the Mac, bound to 127.0.0.1) the panel stays open as before.
-import hashlib  # noqa: E402
-import hmac  # noqa: E402
-import secrets  # noqa: E402
-from fastapi import Request  # noqa: E402
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse  # noqa: E402
-
-AUTH_USER = os.environ.get("STUDIO_USER", "admin")
-AUTH_HASH = os.environ.get("STUDIO_PASSWORD_HASH", "")
-AUTH_SECRET = (os.environ.get("STUDIO_SECRET") or secrets.token_hex(32)).encode()
-SESSION_DAYS = 14
-COOKIE = "studio_session"
-_fails = {}   # ip -> [count, first_fail_ts]
-
-
-def hash_password(pw, iters=310000):
-    salt = secrets.token_bytes(16)
-    h = hashlib.pbkdf2_hmac("sha256", pw.encode(), salt, iters)
-    return f"pbkdf2${iters}${salt.hex()}${h.hex()}"
-
-
-def check_password(pw, stored):
-    try:
-        _, iters, salt, h = stored.split("$")
-        calc = hashlib.pbkdf2_hmac("sha256", pw.encode(), bytes.fromhex(salt), int(iters))
-        return hmac.compare_digest(calc.hex(), h)
-    except Exception:
-        return False
-
-
-def make_session(user):
-    exp = str(int(time.time()) + SESSION_DAYS * 86400)
-    sig = hmac.new(AUTH_SECRET, f"{user}|{exp}".encode(), hashlib.sha256).hexdigest()
-    return f"{user}|{exp}|{sig}"
-
-
-def valid_session(tok):
-    try:
-        user, exp, sig = (tok or "").split("|")
-        good = hmac.new(AUTH_SECRET, f"{user}|{exp}".encode(), hashlib.sha256).hexdigest()
-        return hmac.compare_digest(sig, good) and int(exp) > time.time() and user == AUTH_USER
-    except ValueError:
-        return False
-
-
-def client_ip(request):
-    return request.headers.get("x-real-ip") or (request.client.host if request.client else "?")
-
-
-LOGIN_PAGE = """<!doctype html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio login</title>
-<style>body{font-family:system-ui,sans-serif;background:#0f1115;color:#e8e8e8;display:flex;
-align-items:center;justify-content:center;height:100vh;margin:0}
-form{background:#181b22;padding:32px;border-radius:12px;width:300px;box-shadow:0 8px 30px #0006}
-h1{font-size:20px;margin:0 0 20px}input{width:100%;box-sizing:border-box;padding:10px;margin:6px 0 14px;
-border-radius:8px;border:1px solid #333;background:#0f1115;color:#eee;font-size:15px}
-button{width:100%;padding:11px;border:0;border-radius:8px;background:#4f7cff;color:#fff;font-size:15px;
-cursor:pointer}.err{color:#ff6b6b;font-size:14px;margin-bottom:10px}</style></head><body>
-<form method="post" action="/login"><h1>AI Story Shorts Studio</h1>__ERR__
-<label>Username<input name="username" autocomplete="username" required autofocus></label>
-<label>Password<input name="password" type="password" autocomplete="current-password" required></label>
-<button>Log in</button></form></body></html>"""
-
-
-def login_page(err=""):
-    msg = f'<div class="err">{err}</div>' if err else ""
-    return HTMLResponse(LOGIN_PAGE.replace("__ERR__", msg), status_code=401 if err else 200)
+# ---------------------------------------------------------------- scheduler
+def scheduler_loop():
+    while True:
+        try:
+            interval = cfg().get("interval_minutes", 60) * 60
+            if (not S.running and not S.uploading
+                    and time.time() >= S.next_upload_retry):
+                if has_pending_uploads():
+                    upload_pending()
+                S.next_upload_retry = time.time() + UPLOAD_RETRY_INTERVAL_SECONDS
+            if not S.running and time.time() >= S.next_run:
+                threading.Thread(target=run_pipeline, args=("scheduled",), daemon=True).start()
+        except Exception as e:
+            S.log(f"scheduler error: {e}")
+        time.sleep(20)
 
 
 # ---------------------------------------------------------------- api
 app = FastAPI()
 
 
-@app.middleware("http")
-async def no_stale_ui(request: Request, call_next):
-    resp = await call_next(request)
-    if not request.url.path.startswith("/api/video"):
-        resp.headers["Cache-Control"] = "no-cache"
-    return resp
-
-
-@app.middleware("http")
-async def require_login(request: Request, call_next):
-    if not AUTH_HASH or request.url.path in ("/login", "/favicon.ico"):
-        return await call_next(request)
-    if valid_session(request.cookies.get(COOKIE)):
-        return await call_next(request)
-    if request.url.path.startswith("/api/"):
-        return JSONResponse({"ok": False, "error": "not logged in"}, status_code=401)
-    return RedirectResponse("/login", status_code=303)
-
-
-@app.get("/login")
-def login_form(request: Request):
-    if not AUTH_HASH or valid_session(request.cookies.get(COOKIE)):
-        return RedirectResponse("/", status_code=303)
-    return login_page()
-
-
-@app.post("/login")
-async def login_submit(request: Request):
-    if not AUTH_HASH:
-        return RedirectResponse("/", status_code=303)
-    ip = client_ip(request)
-    cnt, first = _fails.get(ip, [0, time.time()])
-    if time.time() - first > 900:
-        cnt, first = 0, time.time()
-    if cnt >= 8:
-        return login_page("Too many failed attempts — try again in 15 minutes.")
-    from urllib.parse import parse_qs
-    form = parse_qs((await request.body()).decode(errors="replace"))
-    user = (form.get("username") or [""])[0].strip()
-    pw = (form.get("password") or [""])[0]
-    if hmac.compare_digest(user, AUTH_USER) and check_password(pw, AUTH_HASH):
-        _fails.pop(ip, None)
-        resp = RedirectResponse("/", status_code=303)
-        resp.set_cookie(COOKIE, make_session(user), max_age=SESSION_DAYS * 86400, httponly=True,
-                        secure=request.headers.get("x-forwarded-proto") == "https", samesite="strict")
-        S.log(f"login from {ip}")
-        return resp
-    _fails[ip] = [cnt + 1, first]
-    time.sleep(1)
-    S.log(f"failed login from {ip}")
-    return login_page("Wrong username or password.")
-
-
-@app.get("/logout")
-def logout():
-    resp = RedirectResponse("/login", status_code=303)
-    resp.delete_cookie(COOKIE)
-    return resp
-
-
-def channel_view(ch, nr):
-    return dict(ch, connected=is_connected(ch), next_run=nr.get(ch["id"]) if ch.get("enabled") else None,
-                queued=any(q[0] == ch["id"] for q in S.queue), running=S.running == ch["id"])
-
-
-@app.get("/api/status")
-def status():
-    c = cfg()
-    nr = next_runs()
-    chs = load_channels()
-    return {
-        "running": S.running is not None,
-        "running_channel": (get_channel(S.running) or {}).get("name") if S.running else None,
-        "queue": [(get_channel(q[0]) or {}).get("name", q[0]) for q in S.queue],
-        "last_run": S.last_run,
-        "last_outcome": S.last_outcome,
-        "channels": [channel_view(ch, nr) for ch in chs],
-        "settings": {
-            "script_provider": c.get("script_provider", "gemini"),
-            "script_fallback": c.get("script_fallback", True),
-            "script_models": {**DEFAULT_MODELS, **c.get("script_models", {})},
-            "image_provider": c.get("image_provider", "stock"),
-            "image_models": {**DEFAULT_IMAGE_MODELS, **c.get("image_models", {})},
-            "render_backend": c.get("render_backend", "auto"),
-            "remote_render_url": c.get("remote_render_url", ""),
-            "remote_render_token_set": bool(c.get("remote_render_token")),
-            "music_mode": c.get("music", {}).get("mode", "auto"),
-            "music_volume": c.get("music", {}).get("volume", 0.18),
-        },
-        "length_options": LENGTH_OPTIONS,
-        "music_modes": MUSIC_MODES,
-        "music_tracks": music_tracks(),
-        "keyless": sorted(KEYLESS),
-        "render_backends": RENDER_BACKENDS,
-        "render_available": render_backends.available_backends(
-            c, FFMPEG, [k["key"] for k in keys_for("rendi")]),
-        "local_ffmpeg": {"path": FFMPEG, "captions": render_backends.ffmpeg_has_ass(FFMPEG)},
-        "keys": [{"id": k["id"], "label": k["label"], "provider": k["provider"],
-                  "masked": mask(k["key"])} for k in all_keys()],
-        "providers": PROVIDERS,
-        "script_providers": SCRIPT_PROVIDERS,
-        "image_providers": IMAGE_PROVIDERS,
-        "languages": LANG_NAMES,
-        "niches": {"mixed": "Mixed rotation", **{k: k.replace("_", " ").title()
-                                                  for k in c.get("niche_prompts", {})},
-                   "custom": "Custom (describe it)"},
-        "interval_options": INTERVAL_OPTIONS,
-        "youtube_secret": CLIENT_SECRET.exists(),
-    }
-
-
-class GlobalSettings(BaseModel):
+class Settings(BaseModel):
+    language: str = "en"
+    niche: str = "mixed"
+    interval_minutes: int = 60
     script_provider: str = "gemini"
-    script_fallback: bool = True
-    script_models: dict = {}
     image_provider: str = "stock"
-    image_models: dict = {}
-    render_backend: str = "auto"
-    remote_render_url: str = ""
-    remote_render_token: str = ""    # empty = keep the saved token
-    music_mode: str = "auto"
-    music_volume: float = 0.18
-
-
-@app.post("/api/settings")
-def set_settings(s: GlobalSettings):
-    if s.script_provider not in SCRIPT_PROVIDERS or s.image_provider not in IMAGE_PROVIDERS:
-        return {"ok": False, "error": "unknown provider"}
-    c = load_json(CONFIG_FILE, {})     # write only this machine's overrides
-    c["script_provider"] = s.script_provider
-    c["script_fallback"] = s.script_fallback
-    c["script_models"] = {k: v.strip() for k, v in s.script_models.items() if v.strip()}
-    c["image_provider"] = s.image_provider
-    c["image_models"] = {k: v.strip() for k, v in s.image_models.items() if v.strip()}
-    if s.render_backend not in RENDER_BACKENDS:
-        return {"ok": False, "error": "unknown render backend"}
-    c["render_backend"] = s.render_backend
-    c["remote_render_url"] = s.remote_render_url.strip()
-    if s.remote_render_token.strip():
-        c["remote_render_token"] = s.remote_render_token.strip()
-    if s.music_mode in MUSIC_MODES:
-        c["music"] = {"mode": s.music_mode, "volume": max(0.0, min(0.6, float(s.music_volume)))}
-    save_json(CONFIG_FILE, c)
-    S.log(f"settings saved: script={s.script_provider} images={s.image_provider} "
-          f"render={s.render_backend}")
-    return {"ok": True}
+    freemodel_model: str = DEFAULT_FREEMODEL_MODEL
+    nvidia_image_model: str = DEFAULT_NVIDIA_IMAGE_MODEL
 
 
 class KeyIn(BaseModel):
     key: str
     label: str = ""
-    provider: str = "gemini"
-    test: bool = True
 
 
-@app.post("/api/render/test")
-def render_test():
+class NvidiaKeyIn(BaseModel):
+    key: str
+    model: str = DEFAULT_NVIDIA_MODEL
+
+
+class FreeModelKeyIn(BaseModel):
+    key: str
+    model: str = DEFAULT_FREEMODEL_MODEL
+
+
+class EmailNotificationIn(BaseModel):
+    enabled: bool = False
+    smtp_host: str = ""
+    smtp_port: int = 587
+    username: str = ""
+    password: str = ""
+    sender: str = ""
+    recipient: str = ""
+    use_ssl: bool = False
+
+
+class TelegramNotificationIn(BaseModel):
+    enabled: bool = False
+    bot_token: str = ""
+    chat_id: str = ""
+
+
+class WhatsAppNotificationIn(BaseModel):
+    enabled: bool = False
+    account_sid: str = ""
+    auth_token: str = ""
+    from_number: str = ""
+    to_number: str = ""
+
+
+class NotificationSettingsIn(BaseModel):
+    email: EmailNotificationIn = Field(default_factory=EmailNotificationIn)
+    telegram: TelegramNotificationIn = Field(default_factory=TelegramNotificationIn)
+    whatsapp: WhatsAppNotificationIn = Field(default_factory=WhatsAppNotificationIn)
+
+
+@app.get("/api/status")
+def status():
     c = cfg()
-    if not c.get("remote_render_url"):
-        return {"ok": False, "error": "save a server URL first"}
-    ok, err = render_backends.remote_health(c["remote_render_url"], c.get("remote_render_token", ""))
-    return {"ok": ok, "error": err}
+    keys = active_keys()
+    nvidia_api_key = nvidia_key()
+    freemodel_api_key = freemodel_key()
+    script_models = c.get("script_models", {})
+    if not isinstance(script_models, dict):
+        script_models = {}
+    return {
+        "running": S.running,
+        "last_run": S.last_run,
+        "last_outcome": S.last_outcome,
+        "last_upload_error": S.last_upload_error,
+        "mode": c.get("upload_mode", "offline"),
+        "channels": channel_list(),
+        "next_run": S.next_run if not S.running else None,
+        "settings": {
+            "language": c.get("language", "en"),
+            "niche": c.get("channel_niche", "mixed"),
+            "interval_minutes": c.get("interval_minutes", 60),
+            "script_provider": c.get("script_provider", "gemini"),
+            "image_provider": c.get("image_provider", "stock"),
+        },
+        "keys": [{"id": k["id"], "label": k["label"], "masked": k["key"][:6] + "..." + k["key"][-4:]} for k in keys],
+        "nvidia_key": {
+            "configured": bool(nvidia_api_key),
+            "masked": (nvidia_api_key[:5] + "..." + nvidia_api_key[-4:]
+                       if len(nvidia_api_key) > 9 else "configured" if nvidia_api_key else ""),
+        },
+        "freemodel_key": {
+            "configured": bool(freemodel_api_key),
+            "masked": (freemodel_api_key[:5] + "..." + freemodel_api_key[-4:]
+                       if len(freemodel_api_key) > 9 else "configured" if freemodel_api_key else ""),
+        },
+        "freemodel_model": script_models.get("freemodel") or DEFAULT_FREEMODEL_MODEL,
+        "nvidia_model": script_models.get("nvidia") or DEFAULT_NVIDIA_MODEL,
+        "nvidia_image_model": c.get("image_models", {}).get("nvidia") or DEFAULT_NVIDIA_IMAGE_MODEL,
+        "notifications": notifications.public_status(_configured_notification_settings()),
+        "interval_options": INTERVAL_OPTIONS,
+        "youtube_ready": TOKEN_FILE.exists() and CLIENT_SECRET.exists(),
+    }
 
 
-@app.post("/api/test_key")
-def test_key(k: KeyIn):
-    if not k.key.strip():
-        return {"ok": False, "error": "empty key"}
-    ok, err = test_provider_key(k.provider, k.key.strip())
-    return {"ok": ok, "error": err}
+@app.post("/api/settings")
+def set_settings(s: Settings):
+    if s.script_provider not in {"gemini", "nvidia", "freemodel"}:
+        return {"ok": False, "error": "unknown script provider"}
+    if s.image_provider not in {"stock", "nvidia"}:
+        return {"ok": False, "error": "unknown image provider"}
+    if (s.script_provider == "nvidia" or s.image_provider == "nvidia") and not nvidia_key():
+        return {"ok": False, "error": "add an NVIDIA API key before selecting NVIDIA"}
+    if s.script_provider == "freemodel" and not freemodel_key():
+        return {"ok": False, "error": "add a FreeModel API key before selecting FreeModel"}
+    if s.script_provider == "freemodel" and not s.freemodel_model.strip():
+        return {"ok": False, "error": "FreeModel model ID is required"}
+    if s.image_provider == "nvidia" and not s.nvidia_image_model.strip():
+        return {"ok": False, "error": "NVIDIA image model ID is required"}
+    c = cfg()
+    c["language"] = s.language
+    c["channel_niche"] = s.niche
+    c["interval_minutes"] = s.interval_minutes
+    c["script_provider"] = s.script_provider
+    c["image_provider"] = s.image_provider
+    script_models = c.get("script_models")
+    if not isinstance(script_models, dict):
+        script_models = {}
+    script_models["freemodel"] = s.freemodel_model.strip() or DEFAULT_FREEMODEL_MODEL
+    c["script_models"] = script_models
+    image_models = c.get("image_models")
+    if not isinstance(image_models, dict):
+        image_models = {}
+    image_models["nvidia"] = s.nvidia_image_model.strip() or DEFAULT_NVIDIA_IMAGE_MODEL
+    c["image_models"] = image_models
+    save_json(ROOT / "config.json", c)
+    S.log(f"settings updated: language={s.language} niche={s.niche} interval={s.interval_minutes}min provider={s.script_provider}")
+    S.next_run = time.time() + s.interval_minutes * 60
+    return {"ok": True}
+
+
+@app.post("/api/notifications")
+def set_notification_settings(settings: NotificationSettingsIn):
+    updated = settings.model_dump() if hasattr(settings, "model_dump") else settings.dict()
+    existing = _configured_notification_settings()
+    secret_fields = {
+        "email": ("password",),
+        "telegram": ("bot_token",),
+        "whatsapp": ("account_sid", "auth_token"),
+    }
+    for channel, fields in secret_fields.items():
+        for field in fields:
+            if not updated[channel].get(field):
+                updated[channel][field] = existing[channel].get(field, "")
+
+    email = updated["email"]
+    if email["enabled"] and not all(email.get(field) for field in ("smtp_host", "sender", "recipient")):
+        return {"ok": False, "error": "Email requires an SMTP host, sender, and recipient"}
+    if not 1 <= email["smtp_port"] <= 65535:
+        return {"ok": False, "error": "SMTP port must be between 1 and 65535"}
+    telegram = updated["telegram"]
+    if telegram["enabled"] and not all(telegram.get(field) for field in ("bot_token", "chat_id")):
+        return {"ok": False, "error": "Telegram requires a bot token and chat ID"}
+    whatsapp = updated["whatsapp"]
+    if whatsapp["enabled"] and not all(whatsapp.get(field) for field in
+                                       ("account_sid", "auth_token", "from_number", "to_number")):
+        return {"ok": False, "error": "WhatsApp requires Twilio credentials and both phone numbers"}
+
+    notifications.save_settings(NOTIFICATIONS_FILE, updated)
+    S.log("failure notification settings saved")
+    return {"ok": True, "notifications": notifications.public_status(updated)}
+
+
+@app.post("/api/notifications/test")
+def test_notification_settings():
+    results = notifications.send_alert(
+        _configured_notification_settings(),
+        "Shorts Studio notification test",
+        "This is a test alert from Shorts Studio. Failure notifications are configured.",
+    )
+    sent = [result["channel"] for result in results if result.get("ok")]
+    errors = [f"{result['channel']}: {result.get('error', 'failed')}"
+              for result in results if not result.get("ok")]
+    if sent:
+        S.log(f"notification test delivered via {', '.join(sent)}")
+        return {"ok": True, "sent": sent, "errors": errors}
+    if not results:
+        return {"ok": False, "error": "Enable and configure at least one notification channel"}
+    return {"ok": False, "error": "; ".join(errors)}
+
+
+@app.post("/api/freemodel-key")
+def add_freemodel_key(k: FreeModelKeyIn):
+    key = k.key.strip()
+    model = k.model.strip()
+    if not key or not model:
+        return {"ok": False, "error": "API key and model ID are required"}
+    try:
+        freemodel_chat_completion(key, model, [{"role": "user", "content": "Reply with OK only."}],
+                                  max_tokens=16, timeout=30)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:240]}
+    save_freemodel_key(key)
+    c = cfg()
+    models = c.get("script_models")
+    if not isinstance(models, dict):
+        models = {}
+    models["freemodel"] = model
+    c["script_models"] = models
+    if c.get("script_provider", "gemini") == "gemini" and not active_keys() and not nvidia_key():
+        c["script_provider"] = "freemodel"
+    save_json(ROOT / "config.json", c)
+    S.log("FreeModel API key tested and saved")
+    return {"ok": True}
+
+
+@app.delete("/api/freemodel-key")
+def delete_freemodel_key():
+    if FREEMODEL_KEY_FILE.exists():
+        FREEMODEL_KEY_FILE.unlink()
+    c = cfg()
+    if c.get("script_provider") == "freemodel":
+        c["script_provider"] = "gemini"
+        save_json(ROOT / "config.json", c)
+    S.log("FreeModel API key removed")
+    return {"ok": True}
+
+
+@app.post("/api/nvidia-key")
+def add_nvidia_key(k: NvidiaKeyIn):
+    key = k.key.strip()
+    model = k.model.strip()
+    if not key or not model:
+        return {"ok": False, "error": "API key and model ID are required"}
+    try:
+        chat_completion(key, model, [{"role": "user", "content": "Reply with OK only."}],
+                        max_tokens=64, timeout=30)
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:240]}
+    save_nvidia_key(key)
+    c = cfg()
+    models = c.get("script_models")
+    if not isinstance(models, dict):
+        models = {}
+    models["nvidia"] = model
+    c["script_models"] = models
+    save_json(ROOT / "config.json", c)
+    S.log("NVIDIA API key tested and saved")
+    return {"ok": True}
+
+
+@app.delete("/api/nvidia-key")
+def delete_nvidia_key():
+    if NVIDIA_KEY_FILE.exists():
+        NVIDIA_KEY_FILE.unlink()
+    c = cfg()
+    settings_changed = False
+    if c.get("script_provider") == "nvidia":
+        c["script_provider"] = "gemini"
+        settings_changed = True
+    if c.get("image_provider") == "nvidia":
+        c["image_provider"] = "stock"
+        settings_changed = True
+    if settings_changed:
+        save_json(ROOT / "config.json", c)
+    S.log("NVIDIA API key removed")
+    return {"ok": True}
+
+
+@app.get("/api/keys")
+def list_keys():
+    return {"keys": [{"id": k["id"], "label": k["label"], "masked": k["key"][:6] + "..." + k["key"][-4:]}
+                     for k in active_keys()]}
 
 
 @app.post("/api/keys")
 def add_key(k: KeyIn):
-    key = k.key.strip()
-    if not key:
+    if not k.key.strip():
         return {"ok": False, "error": "empty key"}
-    if k.provider not in PROVIDERS:
-        return {"ok": False, "error": "unknown provider"}
-    keys = load_json(KEYS_FILE, [])
-    if any(x["key"] == key for x in keys):
+    keys = active_keys()
+    if any(x["key"] == k.key.strip() for x in keys):
         return {"ok": False, "error": "key already added"}
-    if k.test:
-        ok, err = test_provider_key(k.provider, key)
-        if not ok:
-            return {"ok": False, "error": f"key test failed: {err}"}
-    n = sum(1 for x in keys if x.get("provider", "gemini") == k.provider) + 1
-    keys.append({"id": uuid.uuid4().hex[:8], "provider": k.provider,
-                 "label": k.label.strip() or f"{k.provider} key {n}", "key": key})
+    keys.append({"id": uuid.uuid4().hex[:8], "label": k.label or f"key {len(keys) + 1}", "key": k.key.strip()})
     save_json(KEYS_FILE, keys)
-    S.log(f"{PROVIDERS[k.provider]['label']} key added ({n} for this provider)")
+    S.log(f"Gemini key added ({len(keys)} total)")
     return {"ok": True}
 
 
 @app.delete("/api/keys/{key_id}")
 def del_key(key_id: str):
-    keys = [k for k in load_json(KEYS_FILE, []) if k["id"] != key_id]
+    keys = [k for k in active_keys() if k["id"] != key_id]
     save_json(KEYS_FILE, keys)
-    return {"ok": True}
-
-
-class ChannelIn(BaseModel):
-    name: str
-    youtube: bool = True
-
-
-class ChannelSettings(BaseModel):
-    name: str
-    enabled: bool = True
-    niche: str = "mixed"
-    custom_niche: str = ""
-    language: str = "en"
-    interval_minutes: int = 1440
-    privacy: str = "public"
-    made_for_kids: bool = False
-    script_provider: str = ""
-    image_provider: str = ""
-    length: str = "long"
-
-
-@app.get("/api/channels")
-def get_channels():
-    nr = next_runs()
-    return {"channels": [channel_view(ch, nr) for ch in load_channels()]}
-
-
-@app.post("/api/channels")
-def add_channel(c: ChannelIn, request: Request):
-    if c.youtube and not CLIENT_SECRET.exists():
-        return {"ok": False, "error": "upload client_secret.json first (Setup → YouTube)"}
-    chs = load_channels()
-    cid = uuid.uuid4().hex[:6]
-    base = dict(CHANNEL_DEFAULTS, **{k: v for k, v in (chs[0] if chs else {}).items()
-                                     if k in ("language", "niche", "interval_minutes")})
-    chs.append(dict(base, id=cid, name=c.name.strip() or f"Channel {len(chs) + 1}",
-                    youtube=c.youtube, token_file=f"token_{cid}.json" if c.youtube else None))
-    save_channels(chs)
-    if c.youtube:
-        S.log(f"adding channel '{c.name}' — finish the Google sign-in in your browser")
-        return dict(start_oauth(cid, request), id=cid)
-    S.log(f"added local channel '{c.name}' (videos stay on this computer)")
-    return {"ok": True, "id": cid}
-
-
-@app.post("/api/channels/{cid}")
-def update_channel(cid: str, s: ChannelSettings):
-    chs = load_channels()
-    ch = next((c for c in chs if c["id"] == cid), None)
-    if not ch:
-        return {"ok": False, "error": "unknown channel"}
-    if s.interval_minutes < 15:
-        return {"ok": False, "error": "interval must be at least 15 minutes"}
-    if s.length not in LENGTH_OPTIONS:
-        return {"ok": False, "error": "unknown video length"}
-    old_interval, was_enabled = ch["interval_minutes"], ch["enabled"]
-    ch.update(s.model_dump())
-    ch["name"] = ch["name"].strip() or "Channel"
-    save_channels(chs)
-    if s.interval_minutes != old_interval or (s.enabled and not was_enabled):
-        set_next_run(cid, time.time() + s.interval_minutes * 60)
-    S.log(f"channel '{ch['name']}' saved: {s.niche}, {s.language}, every {s.interval_minutes} min, "
-          f"{'on' if s.enabled else 'paused'}")
-    return {"ok": True}
-
-
-@app.post("/api/channels/{cid}/connect")
-def connect_channel(cid: str, request: Request):
-    ch = get_channel(cid)
-    if not ch:
-        return {"ok": False, "error": "unknown channel"}
-    if not CLIENT_SECRET.exists():
-        return {"ok": False, "error": "upload client_secret.json first (Setup → YouTube)"}
-    chs = load_channels()
-    for c in chs:
-        if c["id"] == cid:
-            c["youtube"] = True
-            c["token_file"] = c.get("token_file") or f"token_{cid}.json"
-    save_channels(chs)
-    S.log(f"YouTube sign-in started for '{ch['name']}' — finish it in the new browser tab")
-    return start_oauth(cid, request)
-
-
-class OAuthIn(BaseModel):
-    url: str
-
-
-@app.post("/api/channels/{cid}/oauth")
-def oauth_paste(cid: str, o: OAuthIn):
-    return finish_oauth(o.url, cid)
-
-
-@app.get("/oauth2callback")
-def oauth_callback(request: Request):
-    res = finish_oauth(str(request.url))
-    msg = f"✓ YouTube connected for {res['channel']}" if res["ok"] else f"✗ {res['error']}"
-    payload = json.dumps({"type": "yt-signin", **res})
-    return HTMLResponse(
-        "<html><body style='font-family:system-ui;padding:40px;text-align:center'>"
-        f"<h2>{msg}</h2><p id='n'>You can close this window.</p>"
-        f"<script>if (window.opener) {{ window.opener.postMessage({payload}, location.origin);"
-        "document.getElementById('n').textContent='Closing…'; setTimeout(() => window.close(), 900); }"
-        "else {{ setTimeout(() => location.href = '/', 1500); }}</script></body></html>".replace("{{", "{").replace("}}", "}"))
-
-
-# ---------------------------------------------------------------- music library
-@app.get("/api/music")
-def list_music():
-    return {"tracks": music_tracks()}
-
-
-@app.post("/api/music")
-async def upload_music(request: Request):
-    from urllib.parse import unquote
-    name = Path(unquote(request.headers.get("x-filename", ""))).name
-    if not name or Path(name).suffix.lower() not in (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac"):
-        return {"ok": False, "error": "send an mp3 / m4a / wav / ogg file"}
-    data = await request.body()
-    if len(data) > 40 * 1024 * 1024:
-        return {"ok": False, "error": "file is over 40 MB"}
-    MUSIC_DIR.mkdir(exist_ok=True)
-    (MUSIC_DIR / name).write_bytes(data)
-    S.log(f"music track added: {name}")
-    return {"ok": True, "tracks": music_tracks()}
-
-
-@app.delete("/api/music/{name}")
-def delete_music(name: str):
-    p = MUSIC_DIR / Path(name).name
-    if p.exists():
-        p.unlink()
-    return {"ok": True, "tracks": music_tracks()}
-
-
-@app.delete("/api/channels/{cid}")
-def del_channel(cid: str):
-    chs = [ch for ch in load_channels() if ch["id"] != cid]
-    save_channels(chs)
-    with S.lock:
-        S.queue = [q for q in S.queue if q[0] != cid]
-    return {"ok": True}
-
-
-class GenerateIn(BaseModel):
-    channel_id: str = ""
+    return {"ok": True, "remaining": len(keys)}
 
 
 @app.post("/api/generate")
-def generate(g: GenerateIn = GenerateIn()):
-    chs = load_channels()
-    if not chs:
-        return {"ok": False, "error": "add a channel first"}
-    cid = g.channel_id or next((c["id"] for c in chs if c.get("enabled")), chs[0]["id"])
-    if not get_channel(cid):
-        return {"ok": False, "error": "unknown channel"}
-    if not enqueue(cid, "manual"):
-        return {"ok": False, "error": "this channel is already running or queued"}
-    return {"ok": True, "queued": S.running is not None}
-
-
-@app.post("/api/cancel")
-def cancel():
-    with S.lock:
-        dropped = len(S.queue)
-        S.queue.clear()
-    if S.proc and S.proc.poll() is None:
-        S.cancelled = True
-        S.proc.terminate()
-        return {"ok": True, "cancelled": True, "dropped": dropped}
-    return {"ok": True, "cancelled": False, "dropped": dropped}
+def generate():
+    if S.running:
+        return {"ok": False, "error": "already running"}
+    threading.Thread(target=run_pipeline, args=("manual",), daemon=True).start()
+    return {"ok": True}
 
 
 @app.get("/api/videos")
@@ -924,101 +744,79 @@ def videos():
     uploads = load_json(UPLOADS_FILE, {})
     out = []
     if OUT.exists():
-        for d in sorted(OUT.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
+        for d in sorted(OUT.iterdir(), reverse=True):
             if not d.is_dir():
                 continue
             meta = load_json(d / "metadata.json", {})
             if not meta:
                 continue
-            up = uploads.get(d.name) or {}
-            ch = get_channel(meta.get("channel_id") or "")
+            up = uploads.get(d.name)
             out.append({
                 "date": d.name,
                 "title": meta.get("title", d.name),
                 "topic": meta.get("topic", ""),
                 "duration": meta.get("duration_sec"),
-                "made_for": meta.get("channel_name") or (ch or {}).get("name"),
-                "uploaded": bool(up.get("youtube_id")),
-                "offline": bool(up.get("offline")),
-                "channel": up.get("channel"),
-                "youtube_id": up.get("youtube_id"),
-                "images": meta.get("image_sources"),
+                "uploaded": bool(up and up.get("youtube_id")),
+                "offline": bool(up and up.get("offline")),
+                "channel": up.get("channel") if up else None,
+                "youtube_id": up.get("youtube_id") if up else None,
             })
     return {"videos": out}
 
 
 @app.post("/api/upload")
 def upload_now():
-    return {"ok": True, "uploaded": upload_pending()}
-
-
-class UploadTo(BaseModel):
-    channel_id: str
-
-
-@app.post("/api/videos/{day}/upload")
-def upload_video_to(day: str, u: UploadTo):
-    d = OUT / day
-    if not d.is_dir() or "/" in day or ".." in day:
-        return {"ok": False, "error": "video not found"}
-    ch = get_channel(u.channel_id)
-    if not ch or not is_connected(ch):
-        return {"ok": False, "error": "that channel isn't signed in to YouTube"}
-    res = upload_one(d, force_channel=u.channel_id)
-    if res in (None, "offline"):
-        return {"ok": False, "error": "upload failed or already uploaded — see the log"}
-    return {"ok": True, "youtube_id": res}
-
-
-@app.get("/api/video/{day}")
-def video_file(day: str):
-    p = OUT / day / "final.mp4"
-    if "/" in day or ".." in day or not p.exists():
-        return {"error": "not found"}
-    return FileResponse(p, media_type="video/mp4", filename=f"short_{day}.mp4")
+    if S.running:
+        return {"ok": False, "error": "generation running"}
+    n = upload_pending()
+    if S.last_upload_error:
+        return {"ok": False, "uploaded": n, "error": S.last_upload_error}
+    return {"ok": True, "uploaded": n}
 
 
 # ---------------------------------------------------------------- setup wizard
 @app.get("/api/setup")
 def setup_status():
-    chs = load_channels()
+    keys = active_keys()
+    any_channel = TOKEN_FILE.exists() or any(ch["connected"] for ch in channel_list())
     return {
         "setup_done": load_json(ROOT / "setup_done.json", False),
-        "gemini": has_script_key(),
-        "youtube": any(is_connected(ch) for ch in chs),
+        "gemini": bool(keys),
+        "text_provider": bool(keys or nvidia_key() or freemodel_key()),
+        "youtube": any_channel,
         "youtube_secret": CLIENT_SECRET.exists(),
-        "channels": len(chs),
+        "schedule": cfg().get("interval_minutes") is not None,
+        "offline_ok": True,
     }
 
 
 @app.post("/api/setup_done")
 def mark_setup_done():
     save_json(ROOT / "setup_done.json", True)
-    S.log("setup closed — everything can be changed later in the panel")
+    S.log("setup complete — studio is live")
     return {"ok": True}
 
 
-class SecretIn(BaseModel):
-    content: str
-
-
-@app.post("/api/youtube/secret")
-def youtube_secret(s: SecretIn):
+@app.post("/api/test_key")
+def test_key(k: KeyIn):
+    """Live-test a Gemini key with a tiny real request."""
+    key = k.key.strip()
+    if not key:
+        return {"ok": False, "error": "empty key"}
+    payload = {"contents": [{"parts": [{"text": "Reply with the word OK only."}]}]}
+    cmd = ["curl", "-sS", "--max-time", "120", "-X", "POST",
+           "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent",
+           "-H", "Content-Type: application/json",
+           "-H", f"x-goog-api-key: {key}",
+           "-d", json.dumps(payload)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
     try:
-        data = json.loads(s.content)
+        data = json.loads(r.stdout)
+        if data.get("error"):
+            return {"ok": False, "error": data["error"].get("message", "")[:200]}
+        return {"ok": True}
     except json.JSONDecodeError:
-        return {"ok": False, "error": "that file isn't valid JSON"}
-    if "installed" not in data and "web" not in data:
-        return {"ok": False, "error": "that doesn't look like a Google OAuth client_secret.json"}
-    if "web" in data:   # Web application client → automatic sign-in on the VPS
-        CLIENT_SECRET_WEB.write_text(s.content)
-        os.chmod(CLIENT_SECRET_WEB, 0o600)
-        S.log("Web OAuth client saved — YouTube sign-in now returns to this site automatically")
-        if CLIENT_SECRET.exists():
-            return {"ok": True}
-    CLIENT_SECRET.write_text(s.content)
-    S.log("client_secret.json uploaded (one file is shared by all channels)")
-    return {"ok": True}
+        return {"ok": False, "error": (r.stdout or r.stderr or "no response")[:200]}
 
 
 @app.get("/api/usage")
@@ -1028,29 +826,117 @@ def usage():
     per_key = {}
     for u in rows:
         k = u.get("key", "?")
-        if k.startswith("key "):          # old rows were Gemini-only
-            k = "gemini " + k
         d = per_key.setdefault(k, {"requests": 0, "errors": 0, "last_error": ""})
         d["requests"] += 1
         if not u.get("ok"):
             d["errors"] += 1
             d["last_error"] = u.get("error", "")
     uploads = load_json(UPLOADS_FILE, {})
-    uploads_today = sum(1 for v in uploads.values() if (v.get("uploaded_at") or "")[:10] == today)
+    uploads_today = sum(1 for v in uploads.values()
+                        if (v.get("uploaded_at") or "")[:10] == today)
     return {
         "date": today,
-        "api": {"requests_today": len(rows), "errors_today": sum(1 for u in rows if not u.get("ok")),
-                "per_key": per_key, "keys_total": len(all_keys())},
-        "youtube": {"uploads_today": uploads_today,
-                    "estimated_daily_limit": 6},  # per Google Cloud project (10k units / 1600 per upload)
+        "gemini": {
+            "requests_today": len(rows),
+            "errors_today": sum(1 for u in rows if not u.get("ok")),
+            "per_key": per_key,
+            "keys_total": len(active_keys()),
+            "estimated_daily_per_key": 250,  # free-tier estimate, resets midnight Pacific
+        },
+        "youtube": {
+            "uploads_today": uploads_today,
+            "estimated_daily_limit": 6,  # default API quota (10k units / 1600 per upload)
+        },
         "last_outcome": S.last_outcome,
     }
+
+
+class SecretIn(BaseModel):
+    content: str
+
+
+@app.post("/api/youtube/secret")
+def youtube_secret(s: SecretIn):
+    if "installed" not in s.content and "web" not in s.content:
+        return {"ok": False, "error": "that doesn't look like a Google OAuth client_secret.json"}
+    CLIENT_SECRET.write_text(s.content)
+    S.log("client_secret.json uploaded")
+    return {"ok": True}
+
+
+@app.post("/api/youtube/auth")
+def youtube_auth(channel: str = "default"):
+    if not CLIENT_SECRET.exists():
+        return {"ok": False, "error": "upload client_secret.json first (step 2)"}
+    import sys
+    subprocess.Popen([sys.executable, str(ROOT / "youtube_auth.py"), channel])
+    S.log(f"YouTube connect window launched ({channel}) — finish the sign-in in your browser")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- channels & mode
+class ChannelIn(BaseModel):
+    name: str
+
+
+class ModeIn(BaseModel):
+    mode: str  # "offline" or a channel id
+
+
+@app.get("/api/channels")
+def get_channels():
+    return {"channels": channel_list(), "mode": cfg().get("upload_mode", "offline")}
+
+
+@app.post("/api/channels")
+def add_channel(c: ChannelIn):
+    if not CLIENT_SECRET.exists():
+        return {"ok": False, "error": "upload client_secret.json first (Setup, step 2)"}
+    chs = load_json(CHANNELS_FILE, [])
+    cid = uuid.uuid4().hex[:6]
+    chs.append({"id": cid, "name": c.name or f"Channel {len(chs) + 1}",
+                "token_file": f"token_{cid}.json"})
+    save_json(CHANNELS_FILE, chs)
+    import sys
+    subprocess.Popen([sys.executable, str(ROOT / "youtube_auth.py"), cid])
+    S.log(f"adding channel '{c.name}' — finish the sign-in in your browser")
+    return {"ok": True, "id": cid}
+
+
+@app.delete("/api/channels/{cid}")
+def del_channel(cid: str):
+    chs = [ch for ch in load_json(CHANNELS_FILE, []) if ch["id"] != cid]
+    save_json(CHANNELS_FILE, chs)
+    if cfg().get("upload_mode") == cid:
+        c = cfg()
+        c["upload_mode"] = "offline"
+        save_json(ROOT / "config.json", c)
+    return {"ok": True}
+
+
+@app.post("/api/mode")
+def set_mode(m: ModeIn):
+    if m.mode != "offline" and not any(ch["id"] == m.mode for ch in load_json(CHANNELS_FILE, [])):
+        return {"ok": False, "error": "unknown channel"}
+    c = cfg()
+    c["upload_mode"] = m.mode
+    save_json(ROOT / "config.json", c)
+    S.log(f"upload mode set to {m.mode}")
+    return {"ok": True}
 
 
 @app.get("/api/logs")
 def logs():
     with S.lock:
-        return {"logs": S.logs[-120:]}
+        return {"logs": S.logs[-80:]}
+
+
+@app.get("/api/video/{day}")
+def video_file(day: str):
+    p = OUT / day / "final.mp4"
+    if not p.exists():
+        return {"error": "not found"}
+    return FileResponse(p, media_type="video/mp4", filename=f"short_{day}.mp4")
 
 
 app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")
@@ -1058,21 +944,12 @@ app.mount("/", StaticFiles(directory=str(STATIC), html=True), name="static")
 
 @app.on_event("startup")
 def _start():
-    migrate()
-    threading.Thread(target=worker_loop, daemon=True).start()
     threading.Thread(target=scheduler_loop, daemon=True).start()
-    S.log("studio backend started" + (" (login required)" if AUTH_HASH else " — open http://localhost:8000"))
+    if not TOKEN_FILE.exists():
+        S.log("YouTube not connected yet — see README step 4")
+    S.log("studio backend started — open http://localhost:8000")
 
 
 if __name__ == "__main__":
-    if "--hash-password" in sys.argv:
-        import getpass
-        pw = getpass.getpass("New studio password: ")
-        if pw != getpass.getpass("Repeat: "):
-            sys.exit("passwords don't match")
-        print(hash_password(pw))
-        sys.exit(0)
     import uvicorn
-    uvicorn.run(app, host=os.environ.get("STUDIO_HOST", "127.0.0.1"),
-                port=int(os.environ.get("STUDIO_PORT", "8000")), proxy_headers=True,
-                forwarded_allow_ips="127.0.0.1")
+    uvicorn.run(app, host="127.0.0.1", port=8000)

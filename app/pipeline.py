@@ -23,9 +23,15 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.request
 from datetime import date
 from pathlib import Path
+
+from freemodel_api import (DEFAULT_FREEMODEL_MODEL,
+                           chat_completion as freemodel_chat_completion)
+from nvidia_api import (DEFAULT_NVIDIA_IMAGE_MODEL, DEFAULT_NVIDIA_MODEL,
+                        chat_completion, generate_image)
 
 
 def _fix_path():
@@ -44,11 +50,7 @@ _fix_path()
 def get_bin(name):
     # Homebrew's plain "ffmpeg" lacks libass (needed for burned-in captions);
     # prefer the keg-only "ffmpeg-full" build when it's installed.
-    # app/bin holds a static ffmpeg with libass (evermeet.cx build) — use it first.
-    dirs = ["/usr/local/opt/ffmpeg-full/bin", "/opt/homebrew/opt/ffmpeg-full/bin"]
-    if sys.platform == "darwin":   # app/bin has macOS binaries only
-        dirs.insert(0, Path(__file__).resolve().parent / "bin")
-    for full_dir in dirs:
+    for full_dir in ["/usr/local/opt/ffmpeg-full/bin", "/opt/homebrew/opt/ffmpeg-full/bin"]:
         p = Path(full_dir) / name
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
@@ -68,45 +70,14 @@ FFPROBE = get_bin("ffprobe")
 ROOT = Path(__file__).resolve().parent
 OUT_ROOT = ROOT / "output"
 STATE_FILE = ROOT / "state.json"
-CONFIG_FILE = ROOT / "config.json"                 # this machine's own settings (not in git)
-DEFAULTS_FILE = ROOT / "config.defaults.json"      # shared defaults (in git)
-KEYS_FILE = ROOT / "keys.json"
-CHANNELS_FILE = ROOT / "channels.json"
+CONFIG_FILE = ROOT / "config.json"
+DEFAULTS_FILE = ROOT / "config.defaults.json"
 
 GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
 
 LANG_VOICES = {"en": "en-US-ChristopherNeural", "bn": "bn-BD-PradeepNeural",
-               "ro": "ro-RO-EmilNeural", "hi": "hi-IN-MadhurNeural",
-               "es": "es-ES-AlvaroNeural", "pt": "pt-BR-AntonioNeural",
-               "fr": "fr-FR-HenriNeural", "de": "de-DE-ConradNeural",
-               "ar": "ar-SA-HamedNeural", "id": "id-ID-ArdiNeural"}
-LANG_NAMES = {"en": "English", "bn": "Bengali", "ro": "Romanian", "hi": "Hindi",
-              "es": "Spanish", "pt": "Portuguese", "fr": "French", "de": "German",
-              "ar": "Arabic", "id": "Indonesian"}
-
-DEFAULT_MODELS = {"gemini": "gemini-3.8-flash", "openai": "gpt-5-mini",
-                  "anthropic": "claude-opus-5-5",
-                  "groq": "llama-3.3-70b-versatile",                    # free key: console.groq.com
-                  "openrouter": "meta-llama/llama-3.3-70b-instruct:free",  # free key: openrouter.ai
-                  "pollinations": "openai"}                              # free, no key
-
-# video length presets: (scenes, target seconds of narration)
-LENGTHS = {"short": (6, 30), "medium": (9, 45), "long": (12, 60)}
-DEFAULT_IMAGE_MODELS = {"gemini": "gemini-3.1-flash-image", "openai": "gpt-image-1",
-                        "pollinations": "flux"}
-
-
-def provider_keys(provider):
-    """API keys for a provider from keys.json (entries without "provider" are
-    Gemini keys, for compatibility). GEMINI_KEYS env still overrides Gemini."""
-    if provider == "gemini" and os.environ.get("GEMINI_KEYS"):
-        return [k.strip() for k in os.environ["GEMINI_KEYS"].split(",") if k.strip()]
-    try:
-        entries = json.loads(KEYS_FILE.read_text())
-    except Exception:
-        entries = []
-    return [e["key"] for e in entries
-            if e.get("key") and e.get("provider", "gemini") == provider]
+              "ro": "ro-RO-EmilNeural"}
+LANG_NAMES = {"en": "English", "bn": "Bengali", "ro": "Romanian"}
 
 
 # ---------------------------------------------------------------- utilities
@@ -117,20 +88,24 @@ def load_json(p, default):
         return default
 
 
-def _deep_merge(base, over):
-    out = dict(base)
-    for k, v in over.items():
-        out[k] = _deep_merge(out[k], v) if isinstance(v, dict) and isinstance(out.get(k), dict) else v
-    return out
-
-
-def load_config():
-    """Shared defaults from git, overridden by this machine's config.json."""
-    return _deep_merge(load_json(DEFAULTS_FILE, {}), load_json(CONFIG_FILE, {}))
-
-
 def save_json(p, obj):
     Path(p).write_text(json.dumps(obj, indent=2))
+
+
+def load_config(defaults_path=DEFAULTS_FILE, overrides_path=CONFIG_FILE):
+    defaults = load_json(defaults_path, {})
+    overrides = load_json(overrides_path, {})
+
+    def merge(base, override):
+        result = dict(base)
+        for key, value in override.items():
+            if isinstance(value, dict) and isinstance(result.get(key), dict):
+                result[key] = merge(result[key], value)
+            else:
+                result[key] = value
+        return result
+
+    return merge(defaults, overrides)
 
 
 def sh(cmd, **kw):
@@ -150,14 +125,13 @@ def ffprobe_duration(path):
 _last_good_key_idx = 0
 
 
-def record_usage(model, key_idx, ok, error="", provider="gemini"):
-    """Track daily API usage per key so the panel can show it (usage.json)."""
+def record_usage(model, key_idx, ok, error=""):
+    """Track daily Gemini usage so the panel can show it (usage.json)."""
     try:
         p = ROOT / "usage.json"
         data = json.loads(p.read_text()) if p.exists() else []
         data.append({"date": date.today().isoformat(), "time": __import__("time").strftime("%H:%M:%S"),
-                     "model": model, "provider": provider,
-                     "key": f"{provider} key {key_idx + 1}" if key_idx is not None else provider,
+                     "model": model, "key": f"key {key_idx + 1}" if key_idx is not None else "default",
                      "ok": ok, "error": error[:120]})
         data = data[-2000:]
         p.write_text(json.dumps(data))
@@ -166,20 +140,18 @@ def record_usage(model, key_idx, ok, error="", provider="gemini"):
 
 
 def gemini_generate(model, payload):
-    """Call Gemini with every saved key in turn: any key-level failure (invalid
-    key, quota, permission, server error) moves on to the next key."""
+    """Call Gemini. Uses GEMINI_KEYS env (comma-separated, rotated on quota
+    errors) when set; otherwise the agent credential proxy injects auth."""
     global _last_good_key_idx
     url = f"{GEMINI_BASE}/{model}:generateContent"
-    keys = provider_keys("gemini")
-    if not keys:
-        raise RuntimeError("no Gemini API key added")
+    keys = [k.strip() for k in os.environ.get("GEMINI_KEYS", "").split(",") if k.strip()]
     order = list(range(len(keys)))
     if keys and _last_good_key_idx < len(keys):  # try the last working key first
         order = ([_last_good_key_idx] + [i for i in order if i != _last_good_key_idx])
     attempts = order if keys else [None]
     last_err = None
     for idx in attempts:
-        cmd = ["curl", "-sS", "--max-time", "90", "-X", "POST", url,
+        cmd = ["curl", "-sS", "--max-time", "300", "-X", "POST", url,
                "-H", "Content-Type: " + "application/json"]
         if idx is not None:
             cmd += ["-H", f"x-goog-api-key: {keys[idx]}"]
@@ -197,18 +169,17 @@ def gemini_generate(model, payload):
             continue
         err = data.get("error") or {}
         if err:
-            msg = err.get("message", "")
-            record_usage(model, idx, False, msg[:120])
-            last_err = (f"{last_err} | " if last_err else "") + f"key {idx + 1}: {msg[:150]}"
-            if "no longer available" in msg or "not found" in msg.lower():
-                break  # model problem, not a key problem — let the caller try another model
-            print(f"      gemini key {idx + 1} failed ({msg[:80]}); trying next key")
-            continue
+            if (err.get("code") == 429 or "quota" in err.get("message", "").lower()) and idx is not None:
+                last_err = f"key {idx + 1} quota exceeded"
+                record_usage(model, idx, False, err.get("message", "quota")[:120])
+                continue  # rotate to the next key
+            record_usage(model, idx, False, err.get("message", "")[:120])
+            raise RuntimeError(f"Gemini API error: {err.get('message', '')[:300]}")
         if idx is not None:
             _last_good_key_idx = idx
         record_usage(model, idx, True)
         return data
-    raise RuntimeError(f"Gemini API error: {last_err}")
+    raise RuntimeError(f"all Gemini keys failed; last error: {last_err}")
 
 
 def gemini_text(model, prompt, system=None):
@@ -230,9 +201,11 @@ def gemini_text_any(cfg, prompt, system=None):
     """Try the configured model, then fallbacks (e.g. on high-demand spikes)."""
     # gemini-2.x models are retired for new API keys; "-latest" aliases track
     # Google's current models so this keeps working after future retirements.
-    primary = (cfg.get("script_models", {}).get("gemini")
-               or cfg.get("gemini_script_model") or DEFAULT_MODELS["gemini"])
-    models = list(dict.fromkeys([primary, "gemini-flash-latest", "gemini-flash-lite-latest"]))
+    script_models = cfg.get("script_models", {})
+    configured_model = (script_models.get("gemini")
+                        if isinstance(script_models, dict) else None)
+    models = list(dict.fromkeys([configured_model or cfg.get("gemini_script_model", "gemini-3.8-flash"),
+                                 "gemini-flash-latest", "gemini-flash-lite-latest"]))
     last = None
     for m in models:
         try:
@@ -243,338 +216,157 @@ def gemini_text_any(cfg, prompt, system=None):
     raise last
 
 
-def _json_from_text(text):
-    text = re.sub(r"^```[a-z]*\n?|\n?```$", "", text.strip())
-    a, b = text.find("{"), text.rfind("}")
-    return json.loads(text[a:b + 1] if a != -1 and b != -1 else text)
-
-
-def openai_json(cfg, prompt, system=None):
-    """OpenAI Chat Completions (JSON mode), rotating through saved keys."""
-    keys = provider_keys("openai")
-    if not keys:
-        raise RuntimeError("no OpenAI API key added")
-    model = cfg.get("script_models", {}).get("openai") or DEFAULT_MODELS["openai"]
-    msgs = ([{"role": "system", "content": system}] if system else []) + [
-        {"role": "user", "content": prompt + "\nReply with a JSON object only."}]
-    payload = {"model": model, "messages": msgs, "response_format": {"type": "json_object"}}
-    last_err = None
-    for idx, key in enumerate(keys):
-        r = subprocess.run(["curl", "-sS", "--max-time", "300", "-X", "POST",
-                            "https://api.openai.com/v1/chat/completions",
-                            "-H", "Content-Type: application/json",
-                            "-H", f"Authorization: Bearer {key}",
-                            "-d", json.dumps(payload)], capture_output=True, text=True)
-        try:
-            data = json.loads(r.stdout)
-        except json.JSONDecodeError:
-            last_err = f"key {idx + 1}: bad response {(r.stdout or r.stderr)[:150]}"
-            record_usage(model, idx, False, last_err, "openai")
-            continue
-        if data.get("error"):
-            last_err = f"key {idx + 1}: {data['error'].get('message', '')[:200]}"
-            record_usage(model, idx, False, last_err, "openai")
-            print(f"      openai {last_err[:100]}; trying next key")
-            continue
-        record_usage(model, idx, True, "", "openai")
-        return _json_from_text(data["choices"][0]["message"]["content"])
-    raise RuntimeError(f"OpenAI API error: {last_err}")
-
-
-def anthropic_json(cfg, prompt, system=None):
-    import claude_provider
-    model = cfg.get("script_models", {}).get("anthropic") or DEFAULT_MODELS["anthropic"]
-    return claude_provider.generate_json(
-        provider_keys("anthropic"), prompt, system, model,
-        on_result=lambda i, ok, err: record_usage(model, i, ok, err, "anthropic"))
-
-
-# OpenAI-compatible chat endpoints. Pollinations works with no key at all, so it is the
-# last-resort free backup that keeps videos coming when Gemini is out of quota.
-COMPAT_URLS = {"groq": "https://api.groq.com/openai/v1/chat/completions",
-               "openrouter": "https://openrouter.ai/api/v1/chat/completions",
-               "pollinations": "https://text.pollinations.ai/openai"}
-KEYLESS_SCRIPT = {"pollinations"}
-
-
-def compat_json(provider, cfg, prompt, system=None):
-    keys = provider_keys(provider)
-    if not keys and provider not in KEYLESS_SCRIPT:
-        raise RuntimeError(f"no {provider} key added")
-    model = cfg.get("script_models", {}).get(provider) or DEFAULT_MODELS[provider]
-    msgs = ([{"role": "system", "content": system}] if system else []) + [
-        {"role": "user", "content": prompt + "\nReply with one valid JSON object only, no other text."}]
-    payload = {"model": model, "messages": msgs, "temperature": 0.9}
-    if provider != "pollinations":
-        payload["response_format"] = {"type": "json_object"}
-    last_err = None
-    for idx, key in enumerate(keys or [None]):
-        cmd = ["curl", "-sS", "--max-time", "150", "-X", "POST", COMPAT_URLS[provider],
-               "-H", "Content-Type: application/json"]
-        if key:
-            cmd += ["-H", f"Authorization: Bearer {key}"]
-        r = subprocess.run(cmd + ["-d", json.dumps(payload)], capture_output=True, text=True)
-        try:
-            data = json.loads(r.stdout)
-            if data.get("error"):
-                err = data["error"]
-                raise RuntimeError(err.get("message", str(err)) if isinstance(err, dict) else str(err))
-            out = _json_from_text(data["choices"][0]["message"]["content"])
-            record_usage(model, idx if key else None, True, "", provider)
-            return out
-        except Exception as e:
-            last_err = f"{'key ' + str(idx + 1) + ': ' if key else ''}{str(e) or (r.stdout or r.stderr)[:150]}"
-            record_usage(model, idx if key else None, False, last_err, provider)
-            print(f"      {provider} {last_err[:100]}")
-    raise RuntimeError(f"{provider} error: {last_err}")
-
-
-SCRIPT_PROVIDERS = {"gemini": gemini_text_any, "openai": openai_json, "anthropic": anthropic_json,
-                    "groq": lambda c, p, s=None: compat_json("groq", c, p, s),
-                    "openrouter": lambda c, p, s=None: compat_json("openrouter", c, p, s),
-                    "pollinations": lambda c, p, s=None: compat_json("pollinations", c, p, s)}
-
-
-def llm_json(cfg, prompt, system=None, check=None):
-    """Ask the chosen script provider for JSON; if it fails (or `check` rejects
-    the answer) and fallback is on, try the other providers that have keys,
-    then the free keyless one."""
-    primary = cfg.get("script_provider", "gemini")
-    order = [primary]
+def text_json_any(cfg, prompt, system=None, validate=None):
+    """Try the selected text provider, then configured alternatives in order."""
+    selected = str(cfg.get("script_provider", "gemini")).lower()
+    models = cfg.get("script_models", {})
+    if not isinstance(models, dict):
+        models = {}
+    keys = {
+        "gemini": bool(os.environ.get("GEMINI_KEYS", "").strip()),
+        "nvidia": bool(os.environ.get("NVIDIA_API_KEY", "").strip()),
+        "freemodel": bool(os.environ.get("FREEMODEL_API_KEY", "").strip()),
+    }
+    if selected not in keys:
+        raise RuntimeError(f"Unknown script provider: {selected}")
+    providers = [selected]
     if cfg.get("script_fallback", True):
-        order += [p for p in SCRIPT_PROVIDERS if p != primary and provider_keys(p)]
-        order += [p for p in KEYLESS_SCRIPT if p not in order]
-    last = None
-    for prov in order:
-        if prov not in SCRIPT_PROVIDERS:
+        providers.extend(provider for provider in ("gemini", "nvidia", "freemodel")
+                         if provider != selected)
+
+    messages = ([{"role": "system", "content": system}] if system else []) + [
+        {"role": "user", "content": prompt}]
+    failures = []
+    for provider in providers:
+        if not keys[provider]:
+            print(f"      {provider} fallback skipped (no API key configured)")
             continue
         try:
-            if prov != primary:
-                print(f"      falling back to {prov} for script writing")
-            data = SCRIPT_PROVIDERS[prov](cfg, prompt, system)
-            if check and not check(data):
-                raise RuntimeError(f"answer is missing required fields: {str(data)[:120]}")
-            return data
-        except Exception as e:
-            print(f"      {prov} failed: {str(e)[:150]}")
-            last = e
-    raise last or RuntimeError("no script provider configured")
+            if provider == "gemini":
+                result = gemini_text_any(cfg, prompt, system)
+            elif provider == "nvidia":
+                model = models.get("nvidia") or DEFAULT_NVIDIA_MODEL
+                text = chat_completion(os.environ["NVIDIA_API_KEY"], model, messages,
+                                       max_tokens=2048)
+                result = _parse_json_response(provider, text)
+            else:
+                model = models.get("freemodel") or DEFAULT_FREEMODEL_MODEL
+                text = freemodel_chat_completion(os.environ["FREEMODEL_API_KEY"], model,
+                                                  messages, max_tokens=2048)
+                result = _parse_json_response(provider, text)
+            if validate and not validate(result):
+                raise RuntimeError("provider response did not match the required JSON structure")
+            if provider != selected:
+                print(f"      script generation succeeded with fallback provider {provider}")
+            return result
+        except Exception as exc:
+            message = str(exc)[:180]
+            failures.append(f"{provider}: {message}")
+            print(f"      {provider} failed: {message}; trying next provider")
+
+    detail = "; ".join(failures) or "no configured text-provider API keys"
+    raise RuntimeError(f"all configured script providers failed: {detail}")
 
 
-def _download(url, out_path, headers=()):
-    cmd = ["curl", "-sS", "-L", "--max-time", "180", "-o", str(out_path)]
-    for h in headers:
-        cmd += ["-H", h]
-    d = subprocess.run(cmd + [url], capture_output=True, text=True)
-    if not (d.returncode == 0 and out_path.exists() and out_path.stat().st_size > 10000):
-        return False
-    return _normalize_image(out_path)
-
-
-def _normalize_image(path):
-    """Stock sites return JPEG/WebP/SVG/GIF under any name. Re-encode to a real PNG
-    (pre-shrunk so later ffmpeg steps are fast); reject what ffmpeg can't decode (e.g. SVG)."""
-    path = Path(path)
-    raw = path.with_suffix(".download")
-    path.replace(raw)
-    r = subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(raw), "-frames:v", "1",
-                        "-vf", "scale='min(1620,iw)':-2", str(path)],
-                       capture_output=True, text=True)
-    raw.unlink(missing_ok=True)
-    if r.returncode != 0 or not path.exists() or path.stat().st_size < 1000:
-        path.unlink(missing_ok=True)
-        return False
-    return True
+def _parse_json_response(provider, text):
+    text = re.sub(r"^```[a-z]*\n?|\n?```$", "", text.strip())
+    try:
+        return json.loads(text)
+    except json.JSONDecodeError as exc:
+        start, end = text.find("{"), text.rfind("}")
+        if start >= 0 and end > start:
+            try:
+                return json.loads(text[start:end + 1])
+            except json.JSONDecodeError:
+                pass
+        raise RuntimeError(f"{provider} returned invalid JSON: {text[:200]}") from exc
 
 
 def pexels_image(query, out_path):
-    """Vertical stock photo from Pexels (needs a free Pexels key in the panel)."""
+    """Free vertical stock photo from Pexels (needs API key via credential proxy)."""
     import urllib.parse
-    import random as _random
-    keys = provider_keys("pexels")
-    if not keys:
-        raise RuntimeError("no Pexels key")
     url = ("https://api.pexels.com/v1/search?query="
            + urllib.parse.quote(query) + "&per_page=10&orientation=portrait&size=large")
-    for key in keys:
-        r = subprocess.run(["curl", "-sS", "--max-time", "60", "-H", f"Authorization: {key}", url],
-                           capture_output=True, text=True)
-        try:
-            photos = json.loads(r.stdout).get("photos", [])
-        except json.JSONDecodeError:
-            continue  # bad key / rate limit — try the next key
-        if not photos:
-            raise RuntimeError(f"pexels: no results for {query!r}")
-        photo = _random.choice(photos[:5])
-        src = photo["src"].get("large2x") or photo["src"].get("large") or photo["src"]["original"]
-        if _download(src, out_path):
-            return
-    raise RuntimeError(f"pexels: failed for {query!r}")
+    r = subprocess.run(["curl", "-sS", "--max-time", "60", url],
+                       capture_output=True, text=True)
+    data = json.loads(r.stdout)
+    photos = data.get("photos", [])
+    if not photos:
+        raise RuntimeError(f"pexels: no results for {query!r}")
+    import random as _random
+    photo = _random.choice(photos[:5])
+    src = photo["src"].get("large2x") or photo["src"].get("large") or photo["src"]["original"]
+    d = subprocess.run(["curl", "-sS", "-L", "--noproxy", "*", "--max-time", "120",
+                        "-o", str(out_path), src], capture_output=True, text=True)
+    if d.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 10000:
+        raise RuntimeError(f"pexels: download failed for {query!r}")
 
 
 def openverse_image(query, out_path):
     """Keyless fallback: CC-licensed photos via Openverse."""
     import urllib.parse
-    import random as _random
     url = ("https://api.openverse.org/v1/images/?q=" + urllib.parse.quote(query)
            + "&page_size=20&aspect_ratio=tall&size=large")
-    r = subprocess.run(["curl", "-sS", "--max-time", "60", url], capture_output=True, text=True)
+    r = subprocess.run(["curl", "-sS", "--noproxy", "*", "--max-time", "60", url],
+                       capture_output=True, text=True)
     data = json.loads(r.stdout)
     results = [x for x in data.get("results", []) if x.get("url")]
     if not results:
         raise RuntimeError(f"openverse: no results for {query!r}")
-    # skip vector images up front, then try a few candidates until one decodes
-    results = [x for x in results if (x.get("filetype") or "").lower() != "svg"
-               and not x["url"].lower().endswith(".svg")]
-    if not results:
-        raise RuntimeError(f"openverse: no usable results for {query!r}")
-    picks = results[:8]
-    _random.shuffle(picks)
-    for item in picks[:3]:
-        if _download(item["url"], out_path):
-            return
-    raise RuntimeError(f"openverse: download failed for {query!r}")
+    import random as _random
+    pick = _random.choice(results[:8])
+    d = subprocess.run(["curl", "-sS", "-L", "--noproxy", "*", "--max-time", "120",
+                        "-o", str(out_path), pick["url"]], capture_output=True, text=True)
+    if d.returncode != 0 or not out_path.exists() or out_path.stat().st_size < 10000:
+        raise RuntimeError(f"openverse: download failed for {query!r}")
 
 
-def stock_image(query, out_path):
+def nvidia_image(prompt, out_path, model):
+    image_bytes = generate_image(os.environ.get("NVIDIA_API_KEY", ""), model, prompt)
+    from io import BytesIO
+    from PIL import Image
+    try:
+        with Image.open(BytesIO(image_bytes)) as image:
+            image.convert("RGB").save(out_path, format="PNG")
+    except Exception as exc:
+        raise RuntimeError("NVIDIA image API returned an unreadable image") from exc
+
+
+def get_visual(query, out_path, cfg=None):
+    """Fetch an image: Pexels first, Openverse as keyless fallback,
+    then progressively broader Openverse queries, then a placeholder."""
+    if cfg and cfg.get("image_provider") == "nvidia":
+        image_models = cfg.get("image_models", {})
+        model = image_models.get("nvidia") if isinstance(image_models, dict) else None
+        try:
+            nvidia_image(query, out_path, model or DEFAULT_NVIDIA_IMAGE_MODEL)
+            return "nvidia"
+        except Exception as e:
+            print(f"      NVIDIA image generation failed ({e}); trying stock images")
+            try:
+                Path(out_path).unlink(missing_ok=True)
+            except OSError:
+                pass
     try:
         pexels_image(query, out_path)
         return "pexels"
     except Exception as e:
-        if provider_keys("pexels"):
-            print(f"      pexels failed ({e}); trying openverse")
-    words = query.split()
-    for q in dict.fromkeys([query, " ".join(words[:2]), words[0] if words else query]):
+        print(f"      pexels failed ({e}); trying openverse")
+    # try the query, then shorter/broader versions of it
+    attempts = [query, " ".join(query.split()[:2]), query.split()[0] if query.split() else query]
+    seen = []
+    for q in attempts:
+        if q in seen:
+            continue
+        seen.append(q)
         try:
             openverse_image(q, out_path)
             return "openverse"
         except Exception as e:
             print(f"      openverse failed for {q!r} ({e})")
-    raise RuntimeError("no stock photo found")
-
-
-IMAGE_STYLE = ("vertical 9:16 cinematic photo, dramatic lighting, highly detailed, "
-               "no text, no letters, no watermark")
-
-
-def pollinations_image(prompt, out_path, cfg):
-    """Free AI images (Pollinations). With no key: ~1 image per 45 s per IP, so we
-    wait and retry on rate limits. A free Pollinations key (enter.pollinations.ai)
-    in the panel lifts that limit."""
-    import urllib.parse
-    import random as _random
-    import time as _time
-    model = cfg.get("image_models", {}).get("pollinations") or DEFAULT_IMAGE_MODELS["pollinations"]
-    style = cfg.get("image_style") or IMAGE_STYLE
-    q = urllib.parse.quote(f"{prompt}, {style}", safe="")
-    params = (f"width=1080&height=1920&nologo=true&model={urllib.parse.quote(model)}"
-              f"&seed={_random.randint(1, 10**6)}")
-    keys = provider_keys("pollinations")
-    if keys:
-        url, headers = f"https://gen.pollinations.ai/image/{q}?{params}", [f"Authorization: Bearer {keys[0]}"]
-    else:
-        url, headers = f"https://image.pollinations.ai/prompt/{q}?{params}", []
-    last = ""
-    for attempt in range(6):
-        cmd = ["curl", "-sS", "-L", "--max-time", "180", "-o", str(out_path), "-w", "%{http_code}"]
-        for h in headers:
-            cmd += ["-H", h]
-        r = subprocess.run(cmd + [url], capture_output=True, text=True)
-        code = r.stdout.strip()[-3:]
-        size = out_path.stat().st_size if out_path.exists() else 0
-        if code == "200" and size > 10000 and _normalize_image(out_path):
-            if not keys:   # keyless images carry a small "pollinations.ai" mark bottom-right: crop it off
-                tmp = out_path.with_suffix(".crop.png")
-                r2 = subprocess.run([FFMPEG, "-y", "-v", "error", "-i", str(out_path),
-                                     "-vf", "crop=iw:trunc(ih*0.93/2)*2:0:0", str(tmp)],
-                                    capture_output=True, text=True)
-                if r2.returncode == 0 and tmp.exists():
-                    tmp.replace(out_path)
-            return
-        body = out_path.read_text(errors="replace")[:400] if out_path.exists() else r.stderr[:200]
-        out_path.unlink(missing_ok=True)
-        last = f"HTTP {code}: {body[:160]}"
-        m = re.search(r"[Rr]etry after (\d+)", body)
-        if code in ("402", "429", "500", "502", "503", "504", "000") or m:
-            wait = min(int(m.group(1)) + 2 if m else 15 * (attempt + 1), 75)
-            print(f"      pollinations busy/limited, waiting {wait}s ...")
-            _time.sleep(wait)
-            continue
-        break
-    raise RuntimeError(f"pollinations: {last}")
-
-
-def gemini_image(prompt, out_path, cfg):
-    """Gemini image model (needs a Gemini key on a paid plan; free tier has no image quota)."""
-    model = cfg.get("image_models", {}).get("gemini") or DEFAULT_IMAGE_MODELS["gemini"]
-    data = gemini_generate(model, {
-        "contents": [{"parts": [{"text": f"{prompt}. {IMAGE_STYLE}"}]}],
-        "generationConfig": {"responseModalities": ["IMAGE"],
-                             "imageConfig": {"aspectRatio": "9:16"}}})
-    for part in data["candidates"][0]["content"]["parts"]:
-        inline = part.get("inlineData") or part.get("inline_data")
-        if inline and inline.get("data"):
-            out_path.write_bytes(base64.b64decode(inline["data"]))
-            return
-    raise RuntimeError("gemini: response contained no image")
-
-
-def openai_image(prompt, out_path, cfg):
-    """OpenAI image generation (portrait 1024x1536), rotating through saved keys."""
-    keys = provider_keys("openai")
-    if not keys:
-        raise RuntimeError("no OpenAI API key added")
-    model = cfg.get("image_models", {}).get("openai") or DEFAULT_IMAGE_MODELS["openai"]
-    payload = {"model": model, "prompt": f"{prompt}. {IMAGE_STYLE}", "size": "1024x1536", "n": 1}
-    last_err = None
-    for idx, key in enumerate(keys):
-        r = subprocess.run(["curl", "-sS", "--max-time", "300", "-X", "POST",
-                            "https://api.openai.com/v1/images/generations",
-                            "-H", "Content-Type: application/json",
-                            "-H", f"Authorization: Bearer {key}",
-                            "-d", json.dumps(payload)], capture_output=True, text=True)
-        try:
-            data = json.loads(r.stdout)
-        except json.JSONDecodeError:
-            last_err = (r.stdout or r.stderr)[:150]
-            continue
-        if data.get("error"):
-            last_err = data["error"].get("message", "")[:150]
-            record_usage(model, idx, False, last_err, "openai")
-            continue
-        item = data["data"][0]
-        record_usage(model, idx, True, "", "openai")
-        if item.get("b64_json"):
-            out_path.write_bytes(base64.b64decode(item["b64_json"]))
-            return
-        if item.get("url") and _download(item["url"], out_path):
-            return
-        last_err = "no image in response"
-    raise RuntimeError(f"openai image: {last_err}")
-
-
-AI_IMAGE_PROVIDERS = {"pollinations": pollinations_image, "gemini": gemini_image,
-                      "openai": openai_image}
-
-
-def get_visual(scene, out_path, cfg):
-    """One image for a scene: the chosen provider first, then stock photos,
-    then a placeholder. Returns the source name."""
-    provider = cfg.get("image_provider", "stock")
-    query = scene.get("search_query") or scene.get("image_prompt") or scene.get("narration", "")
-    prompt = scene.get("image_prompt") or query
-    if provider in AI_IMAGE_PROVIDERS:
-        try:
-            AI_IMAGE_PROVIDERS[provider](prompt, out_path, cfg)
-            return provider
-        except Exception as e:
-            print(f"      {provider} image failed ({str(e)[:120]}); using stock photo")
-    try:
-        return stock_image(query, out_path)
-    except Exception:
-        print("      using placeholder image")
-        placeholder_image(out_path, seed=len(query))
-        return "placeholder"
+    print("      using placeholder image")
+    placeholder_image(out_path, seed=len(query))
+    return "placeholder"
 
 
 # ---------------------------------------------------------------- edge-tts
@@ -602,18 +394,9 @@ def fmt_ass_time(sec):
     return f"{h}:{m:02d}:{s:05.2f}"
 
 
-def _ass_text(w):
-    return w.replace("\\", "").replace("{", "(").replace("}", ")")
-
-
-def build_ass(caption_cfg, video_cfg, scene_words, slots, out_path):
-    """Captions in small groups; the word being spoken is highlighted and pops a
-    little (karaoke style). `slots` = where each scene starts on the timeline."""
+def build_ass(caption_cfg, video_cfg, scene_words, scene_durs, out_path):
     W, H = video_cfg["width"], video_cfg["height"]
     c = caption_cfg
-    hl = c.get("highlight_color", "&H00E5FF")      # ASS colours are BGR: gold-yellow
-    pop = int(c.get("highlight_scale", 115))
-    highlight = c.get("highlight", True)
     header = f"""[Script Info]
 ScriptType: v4.00+
 PlayResX: {W}
@@ -622,135 +405,52 @@ WrapStyle: 2
 
 [V4+ Styles]
 Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-Style: Cap,{c['font']},{c['size']},{c['primary_color']},&H000000FF,{c['outline_color']},&H80000000,-1,0,0,0,100,100,0,0,1,{c['outline_width']},2,2,80,80,{c['margin_v']},1
+Style: Cap,{c['font']},{c['size']},{c['primary_color']},&H000000FF,{c['outline_color']},&H80000000,-1,0,0,0,100,100,0,0,1,{c['outline_width']},1,2,80,80,{c['margin_v']},1
 
 [Events]
 Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
 """
     lines = [header]
     t0 = 0.0
-    for words, slot in zip(scene_words, slots):
-        groups, cur = [], []
+    for words, dur in zip(scene_words, scene_durs):
+        groups = []
+        cur = []
         for w in words:
             cur.append(w)
             if len(cur) >= c["words_per_group"]:
                 groups.append(cur); cur = []
         if cur:
             groups.append(cur)
-        for gi, g in enumerate(groups):
-            g_end = t0 + g[-1]["t"] + g[-1]["d"] + 0.08
-            if gi + 1 < len(groups):
-                g_end = min(g_end, t0 + groups[gi + 1][0]["t"])
-            g_end = min(g_end, t0 + slot)
-            if not highlight:
-                text = " ".join(_ass_text(x["w"]) for x in g)
-                lines.append(f"Dialogue: 0,{fmt_ass_time(t0 + g[0]['t'])},{fmt_ass_time(g_end)},Cap,,0,0,0,,{text}\n")
-                continue
-            for j, w in enumerate(g):
-                ws = t0 + w["t"]
-                we = t0 + g[j + 1]["t"] if j + 1 < len(g) else g_end
-                if we - ws < 0.02:
-                    continue
-                parts = []
-                for k, x in enumerate(g):
-                    txt = _ass_text(x["w"])
-                    if k == j:
-                        txt = (f"{{\\c{hl}&\\fscx100\\fscy100\\t(0,90,\\fscx{pop}\\fscy{pop})}}"
-                               f"{txt}{{\\r}}")
-                    parts.append(txt)
-                lines.append(f"Dialogue: 0,{fmt_ass_time(ws)},{fmt_ass_time(we)},Cap,,0,0,0,,{' '.join(parts)}\n")
-        t0 += slot
+        for g in groups:
+            start = t0 + g[0]["t"]
+            end = t0 + (g[-1]["t"] + g[-1]["d"])
+            end = min(end, t0 + dur)
+            text = " ".join(x["w"] for x in g)
+            lines.append(f"Dialogue: 0,{fmt_ass_time(start)},{fmt_ass_time(end)},Cap,,0,0,0,,{text}\n")
+        t0 += dur
     out_path.write_text("".join(lines))
 
 
 # ---------------------------------------------------------------- ffmpeg
-def scene_video(img_path, dur, out_path, video_cfg, zoom_in=True, fade_in=False, fade_out=False):
+def scene_video(img_path, dur, out_path, video_cfg, zoom_in=True):
     W, H, FPS = video_cfg["width"], video_cfg["height"], video_cfg["fps"]
     frames = max(1, int(round(dur * FPS)))
-    Z = float(video_cfg.get("zoom_amount", 0.08))      # slow Ken Burns: 8% over the whole scene
-    # zoom computed from the frame number (not accumulated) so the motion is even
-    zexpr = f"1+{Z}*on/{frames}" if zoom_in else f"1+{Z}-{Z}*on/{frames}"
-    ss = float(video_cfg.get("supersample", 1.5))       # headroom against zoompan jitter
-    SW, SH = int(W * ss) // 2 * 2, int(H * ss) // 2 * 2
-    vf = (f"scale={SW}:{SH}:force_original_aspect_ratio=increase,crop={SW}:{SH},"
-          f"zoompan=z='{zexpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS},"
-          f"vignette=PI/5")
-    if fade_in:
-        vf += ",fade=t=in:st=0:d=0.4"
-    if fade_out:
-        vf += f",fade=t=out:st={max(0, dur - 0.6):.3f}:d=0.6"
-    vf += ",format=yuv420p"
-    try:
-        sh([FFMPEG, "-y", "-loop", "1", "-framerate", str(FPS), "-i", str(img_path),
-            "-vf", vf, "-frames:v", str(frames), "-r", str(FPS),
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(out_path)])
-    except subprocess.CalledProcessError as e:
-        raise RuntimeError(f"ffmpeg failed on {img_path.name}: {(e.stderr or '')[-600:]}") from e
-
-
-def join_scenes(paths, slots, xfade, out_path, fps, transition="fade"):
-    """Dissolve each scene into the next. Clip i is slots[i] + xfade long, so the
-    joined video is exactly sum(slots) and stays in sync with the narration."""
-    if len(paths) == 1 or xfade <= 0:
-        return concat_videos(paths, out_path)
-    cmd = [FFMPEG, "-y"]
-    for p in paths:
-        cmd += ["-i", str(p)]
-    chain, prev, t = [], "[0:v]", 0.0
-    for i in range(1, len(paths)):
-        t += slots[i - 1]
-        lab = f"[x{i}]"
-        chain.append(f"{prev}[{i}:v]xfade=transition={transition}:duration={xfade}:offset={t:.3f}{lab}")
-        prev = lab
-    chain.append(f"{prev}format=yuv420p[vout]")
-    try:
-        sh(cmd + ["-filter_complex", ";".join(chain), "-map", "[vout]", "-r", str(fps),
-                  "-c:v", "libx264", "-preset", "veryfast", "-crf", "18", str(out_path)])
-    except subprocess.CalledProcessError as e:
-        raise RuntimeError(f"ffmpeg crossfade failed: {(e.stderr or '')[-600:]}") from e
-
-
-MUSIC_DIR = ROOT / "music"
-MUSIC_EXT = (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac")
-# soft cinematic pad (A minor), each note slowly swelling — used when the music folder is empty
-AMBIENT = ("0.09*sin(2*PI*110*t)*(0.6+0.4*sin(2*PI*0.05*t))"
-           "+0.07*sin(2*PI*164.81*t)*(0.6+0.4*sin(2*PI*0.07*t+1))"
-           "+0.05*sin(2*PI*220*t)*(0.5+0.5*sin(2*PI*0.09*t+2))"
-           "+0.04*sin(2*PI*261.63*t)*(0.5+0.5*sin(2*PI*0.06*t+3))"
-           "+0.03*sin(2*PI*329.63*t)*(0.5+0.5*sin(2*PI*0.08*t+4))")
-
-
-def add_music(cfg, voice, out_path, total):
-    """Mix background music under the narration (ducked while the voice speaks).
-    Uses a random track from app/music/, else a generated ambient pad."""
-    mc = cfg.get("music", {})
-    mode = mc.get("mode", "auto")          # auto | library | ambient | off
-    if mode == "off":
-        return voice, None
-    tracks = sorted(p for p in MUSIC_DIR.glob("*") if p.suffix.lower() in MUSIC_EXT) if MUSIC_DIR.exists() else []
-    import random as _random
-    if tracks and mode in ("auto", "library"):
-        track = _random.choice(tracks)
-        src, name = ["-stream_loop", "-1", "-i", str(track)], track.name
-    elif mode in ("auto", "ambient"):
-        src = ["-f", "lavfi", "-i", f"aevalsrc=exprs='{AMBIENT}':s=44100:d={total + 1:.2f}"]
-        name = "ambient pad"
+    fade = 0.18
+    if zoom_in:
+        zexpr = f"zoom+{0.16 / frames}"
     else:
-        return voice, None
-    vol = float(mc.get("volume", 0.18))
-    fmt = "aformat=sample_rates=44100:channel_layouts=stereo"
-    graph = (f"[0:a]{fmt},asplit=2[v1][v2];"
-             f"[1:a]{fmt},atrim=0:{total:.2f},volume={vol},"
-             f"afade=t=in:d=1.5,afade=t=out:st={max(0, total - 2.5):.2f}:d=2.5[m];"
-             f"[m][v2]sidechaincompress=threshold=0.03:ratio=5:attack=30:release=500[md];"
-             f"[v1][md]amix=inputs=2:duration=first:normalize=0[a]")
-    try:
-        sh([FFMPEG, "-y", "-i", str(voice)] + src +
-           ["-filter_complex", graph, "-map", "[a]", "-c:a", "aac", "-b:a", "192k", str(out_path)])
-        return out_path, name
-    except subprocess.CalledProcessError as e:
-        print(f"      music mix failed, using voice only: {(e.stderr or '')[-200:]}")
-        return voice, None
+        step = 0.16 / frames
+        zexpr = f"if(eq(on,0),1.16,max(1.001,zoom-{step}))"
+    vf = (
+        f"scale={W * 2}:{H * 2}:force_original_aspect_ratio=increase,"
+        f"crop={W * 2}:{H * 2},"
+        f"zoompan=z='{zexpr}':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=1:s={W}x{H}:fps={FPS},"
+        f"vignette=PI/5,"
+        f"fade=t=in:st=0:d={fade},fade=t=out:st={max(0, dur - fade):.3f}:d={fade},"
+        f"format=yuv420p"
+    )
+    sh([FFMPEG, "-y", "-loop", "1", "-i", str(img_path),
+        "-vf", vf, "-t", f"{dur:.3f}", "-r", str(FPS), str(out_path)])
 
 
 def concat_videos(paths, out_path):
@@ -797,8 +497,14 @@ def pick_topic(cfg, state, mock):
         f"{json.dumps(used[-40:])}. Return JSON: "
         f'{{"topics": ["...", ...]}}'
     )
-    data = llm_json(cfg, prompt, check=lambda d: isinstance(d.get("topics"), list) and d["topics"])
-    topics = data["topics"]
+    def valid_topics(data):
+        return (isinstance(data, dict) and isinstance(data.get("topics"), list)
+                and any(isinstance(topic, str) and topic.strip()
+                        for topic in data["topics"]))
+
+    data = text_json_any(cfg, prompt, validate=valid_topics)
+    topics = [topic.strip() for topic in data["topics"]
+              if isinstance(topic, str) and topic.strip()]
     # pick one not used
     for t in topics:
         if t not in used:
@@ -828,20 +534,14 @@ def make_script(cfg, niche, topic, mock):
             ],
         }
     lang = cfg.get("language", "en")
-    n_scenes, secs = cfg.get("scene_count", 6), cfg.get("target_seconds", 45)
-    total_words = int(secs * 2.5)
-    per_scene = max(14, total_words // n_scenes + 4)
     prompt = (
         f"Write a YouTube Shorts script about: {topic}. Niche: {cfg['niche_prompts'][niche]}. "
         f"Write ALL narration, title and description in {LANG_NAMES.get(lang, 'English')}. "
-        f"It must have exactly {n_scenes} scenes. Each scene narration is 1-2 short sentences "
-        f"(maximum 12 words per sentence, maximum {per_scene} words per scene). The TOTAL narration across all "
-        f"scenes must be about {total_words} words (about {secs} seconds read aloud). Scene 1 must be a "
-        f"shocking or curious hook; the last scene ends with a memorable final line. "
-        f"Each scene's \"image_prompt\" (always in English) "
-        f"must describe a vertical 9:16 cinematic image for an AI image generator: subject, setting, "
-        f"era, mood and lighting, with no text or words in it, in a consistent visual style across scenes. "
-        f"ALSO give each scene a \"search_query\" (in English): "
+        f"It must have exactly {cfg['scene_count']} scenes. Each scene narration is exactly 2 short sentences "
+        f"(maximum 12 words per sentence, maximum 22 words per scene). The TOTAL narration across all scenes "
+        f"must be under 110 words (about 45 seconds read aloud). Image prompts must describe a vertical 9:16 "
+        f"cinematic image with no text or words in it. "
+        f"IMPORTANT: instead of an image prompt, give each scene a \"search_query\": "
         f"a short 2-4 word stock photo search query (e.g. \"sinking ship ocean\", \"data center blue\", "
         f"\"foggy forest night\") that matches the narration. Queries must be timeless and visual "
         f"(describe what is SEEN, not names, dates or places — e.g. \"old sailing ship harbor\" "
@@ -849,11 +549,24 @@ def make_script(cfg, niche, topic, mock):
         f"Return JSON: {{\"title\": \"catchy <60 chars\", \"description\": \"2 sentences + 3 hashtags\", "
         f"\"tags\": [15 tags], \"scenes\": [{{\"narration\": \"...\", \"image_prompt\": \"...\", \"search_query\": \"...\"}}]}}"
     )
-    def ok(d):
-        sc = d.get("scenes") if isinstance(d, dict) else None
-        return bool(d.get("title") and isinstance(sc, list) and len(sc) >= 3
-                    and all(isinstance(x, dict) and (x.get("narration") or x.get("text")) for x in sc))
-    return llm_json(cfg, prompt, check=ok)
+    def valid_script(data):
+        if (not isinstance(data, dict) or not isinstance(data.get("title"), str)
+                or not data["title"].strip()):
+            return False
+        if not isinstance(data.get("description"), str) or not data["description"].strip():
+            return False
+        scenes = data.get("scenes")
+        if not isinstance(scenes, list) or len(scenes) != cfg["scene_count"]:
+            return False
+        return all(isinstance(scene, dict) and any(
+            isinstance(scene.get(field), str) and scene[field].strip()
+            for field in ("narration", "naration", "text", "image_prompt"))
+                   for scene in scenes)
+
+    script = text_json_any(cfg, prompt, validate=valid_script)
+    if not isinstance(script.get("tags"), list):
+        script["tags"] = []
+    return script
 
 
 def placeholder_image(out_path, w=1080, h=1920, seed=0):
@@ -864,128 +577,165 @@ def placeholder_image(out_path, w=1080, h=1920, seed=0):
     img.save(out_path)
 
 
-def apply_channel(cfg, channel_id):
-    """Overlay a channel's own settings (language, niche, providers) on cfg."""
-    if not channel_id:
-        return None
-    channel = next((c for c in load_json(CHANNELS_FILE, []) if c.get("id") == channel_id), None)
-    if not channel:
-        raise SystemExit(f"unknown channel id {channel_id!r}")
-    for k in ("language", "script_provider", "image_provider"):
-        if channel.get(k):
-            cfg[k] = channel[k]
-    length = channel.get("length") or cfg.get("video_length", "long")
-    if length in LENGTHS:
-        cfg["scene_count"], cfg["target_seconds"] = LENGTHS[length]
-    niche = channel.get("niche") or "mixed"
-    if niche == "custom" and channel.get("custom_niche", "").strip():
-        cfg["niches"] = ["custom"]
-        cfg.setdefault("niche_prompts", {})["custom"] = channel["custom_niche"].strip()
-    elif niche in cfg.get("niche_prompts", {}):
-        cfg["niches"] = [niche]
-    return channel
+def _valid_image(path):
+    try:
+        from PIL import Image
+        with Image.open(path) as image:
+            image.verify()
+        return True
+    except Exception:
+        return False
+
+
+def _valid_video(path):
+    try:
+        return Path(path).exists() and ffprobe_duration(Path(path)) > 0
+    except Exception:
+        return False
+
+
+def _save_run_state(path, run_state, stage=None):
+    if stage:
+        run_state["stage"] = stage
+    run_state["updated_at"] = time.time()
+    save_json(path, run_state)
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--mock", action="store_true")
-    ap.add_argument("--date", default=date.today().isoformat(),
-                    help="output folder name under output/")
-    ap.add_argument("--channel", default="", help="channel id from channels.json")
+    ap.add_argument("--date", default=date.today().isoformat())
     args = ap.parse_args()
 
     cfg = load_config()
-    channel = apply_channel(cfg, args.channel)
-    state_file = ROOT / f"state_{channel['id']}.json" if channel else STATE_FILE
-    state = load_json(state_file, {"run_count": 0, "used_topics": []})
-    if channel:
-        print(f"      channel: {channel.get('name')}  script: {cfg.get('script_provider', 'gemini')}"
-              f"  images: {cfg.get('image_provider', 'stock')}")
+    state = load_json(STATE_FILE, {"run_count": 0, "used_topics": []})
     out_dir = OUT_ROOT / args.date
     out_dir.mkdir(parents=True, exist_ok=True)
     final_mp4 = out_dir / "final.mp4"
-    if final_mp4.exists():
+    script_path = out_dir / "script.json"
+    run_state_path = out_dir / "run_state.json"
+    run_state = load_json(run_state_path, {})
+    if not isinstance(run_state, dict):
+        run_state = {}
+    existing_metadata = load_json(out_dir / "metadata.json", {})
+    if (_valid_video(final_mp4) and isinstance(existing_metadata, dict)
+            and existing_metadata.get("title") and existing_metadata.get("duration_sec")):
+        run_state["completed"] = True
+        _save_run_state(run_state_path, run_state, "complete")
         print(f"ALREADY_DONE: {final_mp4}")
         return
+    run_state.setdefault("started_at", time.time())
+    run_state["completed"] = False
+    initial_stage = run_state.get("stage")
+    if initial_stage == "complete":
+        initial_stage = "topic"
+    _save_run_state(run_state_path, run_state, initial_stage or "topic")
 
-    # fail fast (before spending API quota) if there's no way to burn captions
-    import render_backends
-    render_order = render_backends.backend_order(cfg, FFMPEG, provider_keys("rendi"))
-    if not render_order:
-        raise SystemExit(f"ffmpeg at {FFMPEG} can't burn captions (no libass) and no other renderer "
-                         "is set up. Either run  brew install ffmpeg-full , or add a Rendi key / "
-                         "remote render server in the panel (AI providers → Video rendering).")
-    print(f"      render: {' → '.join(render_order)}")
-
-    print("[1/6] picking topic ...")
-    niche, topic = pick_topic(cfg, state, args.mock)
+    niche = run_state.get("niche")
+    topic = run_state.get("topic")
+    script = load_json(script_path, {})
+    if not niche or not topic:
+        script = {}
+    if not niche or not topic:
+        print("[1/6] picking topic ...")
+        niche, topic = pick_topic(cfg, state, args.mock)
+        run_state.update({"niche": niche, "topic": topic})
+        _save_run_state(run_state_path, run_state, "script")
     print(f"      niche={niche} topic={topic!r}")
 
-    print("[2/6] writing script ...")
-    script = make_script(cfg, niche, topic, args.mock)
-    # tolerate Gemini key typos (e.g. "naration") and missing search queries
+    script_valid = (
+        isinstance(script, dict)
+        and isinstance(script.get("title"), str) and bool(script["title"].strip())
+        and isinstance(script.get("description"), str) and bool(script["description"].strip())
+        and isinstance(script.get("scenes"), list)
+        and len(script["scenes"]) == cfg["scene_count"]
+        and all(isinstance(scene, dict) and any(
+            isinstance(scene.get(field), str) and scene[field].strip()
+            for field in ("narration", "naration", "text", "image_prompt"))
+                for scene in script["scenes"])
+    )
+    if not script_valid:
+        print("[2/6] writing script ...")
+        script = make_script(cfg, niche, topic, args.mock)
     for sc in script.get("scenes", []):
         if "narration" not in sc:
             sc["narration"] = sc.get("naration") or sc.get("text") or sc.get("image_prompt", "")
-        sc["search_query"] = sc.get("search_query") or sc.get("image_prompt") or sc.get("naration") or sc.get("narration", "")
-    save_json(out_dir / "script.json", script)
+        sc["search_query"] = (sc.get("search_query") or sc.get("image_prompt")
+                              or sc.get("naration") or sc.get("narration", ""))
+    if not isinstance(script.get("tags"), list):
+        script["tags"] = []
+    save_json(script_path, script)
+    _save_run_state(run_state_path, run_state, "voiceover")
 
-    print("[3/6] generating voiceover ...")
     lang = cfg.get("language", "en")
-    voice = LANG_VOICES.get(lang, cfg.get("voice", "en-US-ChristopherNeural"))
+    voice = LANG_VOICES.get(lang, cfg["voice"])
     scene_mp3s, scene_durs, scene_words = [], [], []
+    print("[3/6] generating voiceover ...")
     for i, sc in enumerate(script["scenes"]):
         mp3 = out_dir / f"voice_{i}.mp3"
         bjson = out_dir / f"voice_{i}.words.json"
-        make_tts(sc["narration"], voice, mp3, bjson)
-        d = ffprobe_duration(mp3)
-        scene_mp3s.append(mp3); scene_durs.append(d)
-        scene_words.append(load_json(bjson, []))
-        print(f"      scene {i}: {d:.1f}s")
+        words = load_json(bjson, [])
+        try:
+            duration = ffprobe_duration(mp3) if mp3.exists() else 0
+        except Exception:
+            duration = 0
+        if duration <= 0 or not isinstance(words, list) or not words:
+            mp3.unlink(missing_ok=True)
+            bjson.unlink(missing_ok=True)
+            make_tts(sc["narration"], voice, mp3, bjson)
+            duration = ffprobe_duration(mp3)
+            words = load_json(bjson, [])
+        if duration <= 0:
+            raise RuntimeError(f"voiceover scene {i + 1} produced no audio")
+        scene_mp3s.append(mp3)
+        scene_durs.append(duration)
+        scene_words.append(words)
+        print(f"      scene {i}: {duration:.1f}s")
 
     print("[4/6] generating images ...")
-    image_sources = []
     for i, sc in enumerate(script["scenes"]):
         img = out_dir / f"img_{i}.png"
-        if args.mock:
-            placeholder_image(img, seed=i)
-            src = "placeholder"
-        else:
-            src = get_visual(sc, img, cfg)
-        image_sources.append(src)
-        print(f"      image {i} done ({src})")
+        if not _valid_image(img):
+            img.unlink(missing_ok=True)
+            if args.mock:
+                placeholder_image(img, seed=i)
+            else:
+                if cfg.get("image_provider") == "nvidia":
+                    prompt = sc.get("image_prompt") or sc.get("search_query") or sc.get("narration", "")
+                    prompt = (f"{prompt}. Portrait 9:16 cinematic composition, no text or lettering."
+                              if prompt else "Portrait 9:16 cinematic scene, no text or lettering.")
+                else:
+                    prompt = sc.get("search_query") or sc.get("image_prompt") or sc.get("narration", "")
+                get_visual(prompt, img, cfg)
+        if not _valid_image(img):
+            raise RuntimeError(f"image scene {i + 1} could not be generated or recovered")
+        print(f"      image {i} done")
+    _save_run_state(run_state_path, run_state, "render")
 
-    print("[5/6] assembling video ...")
-    GAP = 0.15                                   # pause between scene narrations
-    n = len(scene_mp3s)
-    slots = [d + (GAP if i < n - 1 else 0) for i, d in enumerate(scene_durs)]
-    vcfg = cfg["video"]
-    xfade = float(vcfg.get("transition_seconds", 0.6))
-    xfade = min(xfade, min(slots) / 2) if n > 1 else 0
-    scene_vids = []
-    for i in range(n):
-        sv = out_dir / f"scene_{i}.mp4"
-        clip = slots[i] + (xfade if i < n - 1 else 0)
-        scene_video(out_dir / f"img_{i}.png", clip, sv, vcfg, zoom_in=(i % 2 == 0),
-                    fade_in=(i == 0), fade_out=(i == n - 1))
-        scene_vids.append(sv)
-        print(f"      scene clip {i + 1}/{n} done")
-    silent_video = out_dir / "video_noaudio.mp4"
-    join_scenes(scene_vids, slots, xfade, silent_video, vcfg["fps"], vcfg.get("transition", "fade"))
+    if not _valid_video(final_mp4):
+        print("[5/6] assembling video ...")
+        scene_vids = []
+        for i in range(len(scene_mp3s)):
+            sv = out_dir / f"scene_{i}.mp4"
+            if not _valid_video(sv):
+                sv.unlink(missing_ok=True)
+                scene_video(out_dir / f"img_{i}.png", scene_durs[i], sv,
+                            cfg["video"], zoom_in=(i % 2 == 0))
+            scene_vids.append(sv)
+        silent_video = out_dir / "video_noaudio.mp4"
+        concat_videos(scene_vids, silent_video)
 
-    voice_audio = out_dir / "voice_full.mp3"
-    concat_audio(scene_mp3s, gap=GAP, out_path=voice_audio)
-    full_audio, music_used = add_music(cfg, voice_audio, out_dir / "audio_mix.m4a", sum(slots))
-    if music_used:
-        print(f"      music: {music_used}")
+        full_audio = out_dir / "voice_full.mp3"
+        concat_audio(scene_mp3s, gap=0.15, out_path=full_audio)
 
-    ass_file = out_dir / "captions.ass"
-    build_ass(cfg["caption"], vcfg, scene_words, slots, ass_file)
+        ass_file = out_dir / "captions.ass"
+        build_ass(cfg["caption"], cfg["video"], scene_words, scene_durs, ass_file)
 
-    render_used = render_backends.render_final(
-        cfg, FFMPEG, provider_keys("rendi"), silent_video, full_audio, ass_file, final_mp4,
-        tag=out_dir.name)
-    print(f"      final render done ({render_used})")
+        sh([FFMPEG, "-y", "-i", str(silent_video), "-i", str(full_audio),
+            "-vf", f"ass={ass_file}", "-c:v", "libx264", "-preset", "fast",
+            "-crf", "23", "-c:a", "aac", "-b:a", "128k", "-shortest", str(final_mp4)])
+    if not _valid_video(final_mp4):
+        raise RuntimeError("final render was not created or has zero duration")
 
     print("[6/6] writing metadata ...")
     metadata = {
@@ -996,18 +746,15 @@ def main():
         "niche": niche,
         "topic": topic,
         "duration_sec": round(ffprobe_duration(final_mp4), 1),
-        "channel_id": channel["id"] if channel else None,
-        "channel_name": channel.get("name") if channel else None,
-        "language": cfg.get("language", "en"),
-        "image_sources": image_sources,
-        "rendered_with": render_used,
-        "music": music_used,
     }
     save_json(out_dir / "metadata.json", metadata)
 
     state["run_count"] += 1
     state.setdefault("used_topics", []).append(topic)
-    save_json(state_file, state)
+    save_json(STATE_FILE, state)
+    run_state["completed"] = True
+    run_state["last_error"] = ""
+    _save_run_state(run_state_path, run_state, "complete")
     print(f"DONE: {final_mp4} ({metadata['duration_sec']}s)")
 
 

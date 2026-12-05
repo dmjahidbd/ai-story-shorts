@@ -1,5 +1,9 @@
 # --- secrets & per-machine state (never commit) ---
 app/keys.json
+app/nvidia_api_key.json
+app/freemodel_api_key.json
+app/notifications.json
+app/notification_state.json
 app/token*.json
 app/client_secret*.json
 app/config.json
