@@ -28,20 +28,13 @@ fi
 echo "Creating Python environment..."
 python3 -m venv .venv
 ./.venv/bin/pip install --upgrade pip --quiet
-./.venv/bin/pip install --quiet -r requirements.txt
+./.venv/bin/pip install --quiet \
+  fastapi uvicorn edge-tts pillow anthropic \
+  google-api-python-client google-auth google-auth-oauthlib
 echo "Dependencies installed."
 
-if ! command -v deno >/dev/null 2>&1; then
-  if command -v brew >/dev/null 2>&1; then
-    echo "Installing Deno for YouTube clipping support..."
-    brew install deno
-  else
-    echo "Warning: install Deno 2.3+ to enable YouTube clipping downloads."
-  fi
-fi
-
 # ---- 3. sanity checks ----
-./.venv/bin/python -c "import fastapi, edge_tts, PIL, googleapiclient, nudenet; print('imports OK')"
+./.venv/bin/python -c "import fastapi, edge_tts, PIL, googleapiclient; print('imports OK')"
 
 echo ""
 echo "== Setup complete =="

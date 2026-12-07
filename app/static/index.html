@@ -6,7 +6,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>AI Story Studio</title>
 <link href="https://api.fontshare.com/v2/css?f[]=clash-display@400,500,600&f[]=satoshi@300,400,500,700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=29">
+<link rel="stylesheet" href="/static/style.css?v=34">
 </head>
 <body>
 
@@ -32,13 +32,12 @@
       <h2>Add an AI key for script writing</h2>
       <p class="hint">Gemini has a free tier: get a key at
         <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.
-        You can also use OpenAI or Claude, and add more keys later — if one fails, the next is used.</p>
+        You can also use OpenAI, Claude, or <a href="https://freemodel.in/docs/getting-started" target="_blank" rel="noopener">FreeModel</a>; add more keys later for rotation.</p>
       <div class="key-add">
         <select id="wKeyProvider">
           <option value="gemini">Gemini</option>
           <option value="openai">OpenAI</option>
           <option value="anthropic">Claude</option>
-          <option value="nvidia">NVIDIA NIM</option>
           <option value="freemodel">FreeModel</option>
         </select>
         <input id="wKey" type="text" placeholder="Paste API key">
@@ -120,6 +119,7 @@
     <button class="nav-item" data-page="longvideo">🎬 Long Video</button>
     <button class="nav-item" data-page="socialmedia">📲 Social Media</button>
     <button class="nav-item" data-page="clipping">🎞 Clipping Story</button>
+    <button class="nav-item" data-page="charactervideo">🎭 Character Videos</button>
   </nav>
 </header>
 
@@ -220,8 +220,8 @@
   </div>
 
   <div id="diagnosticsTerminal" class="card card-terminal hidden">
-    <h3>Diagnostics terminal</h3>
-    <p class="hint">Run a ready-made, read-only check. These show app-session logs and status; they do not run shell commands.</p>
+    <h3>Developer command console</h3>
+    <p class="hint">Enter a supported command or use a quick-check button.</p>
     <div class="diagnostic-buttons">
       <button class="btn btn-small" data-diagnostic="status">App status</button>
       <button class="btn btn-small" data-diagnostic="errors">Generation / upload errors</button>
@@ -229,9 +229,18 @@
       <button class="btn btn-small" data-diagnostic="storage">Disk space</button>
       <button class="btn btn-primary btn-small" data-diagnostic="all">Run all checks</button>
     </div>
+    <form id="diagnosticForm" class="diagnostic-command-form">
+      <label for="diagnosticInput">Command</label>
+      <div class="diagnostic-command-row">
+        <input id="diagnosticInput" type="text" maxlength="64" autocomplete="off" spellcheck="false"
+               placeholder="help, status, errors, safety, storage, all">
+        <button id="runDiagnosticCommand" class="btn btn-primary btn-small" type="submit">Run command</button>
+      </div>
+      <p class="hint">Try <span class="mono">help</span>. Only predefined read-only commands are accepted; this console does not run shell or Python commands.</p>
+    </form>
     <div class="terminal-screen">
       <p id="diagnosticCommand" class="terminal-command">$ choose a check</p>
-      <pre id="diagnosticOutput" aria-live="polite">Ready. Choose one of the checks above.</pre>
+      <pre id="diagnosticOutput" aria-live="polite">Ready. Choose a check or type help.</pre>
     </div>
     <button id="copyDiagnostic" class="btn btn-small">Copy output</button>
     <span id="diagnosticMessage" class="hint" aria-live="polite"></span>
@@ -474,6 +483,91 @@
 </section>
 </div>
 
+<!-- ==================== CHARACTER VIDEOS PAGE ==================== -->
+<div id="page-charactervideo" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>🎭 Character Videos</h2>
+    <p class="hint">Set up each character-video channel once: choose a niche, story rules, style, voice, and a connected destination. Profiles, jobs, files, progress, and logs stay separate from Shorts, Long Video, and Clipping.</p>
+    <p class="hint"><strong>Compute limit:</strong> this CPU-only VPS cannot realistically host cinematic video-generation weights. Use a compatible remote API or a user-started free GPU worker; generation is blocked unless the real model passes live capability and cost checks.</p>
+    <button id="cvOpenModelSettings" class="btn btn-small">⚙ Configure model/API in Settings</button>
+  </div>
+
+  <div class="card">
+    <h3>👤 Saved character profiles</h3>
+    <p class="hint">Choose <strong>▶ Generate now</strong> on a saved profile, or complete the form below and choose <strong>Save &amp; Generate now</strong>. New profiles and copies appear at the end of this list.</p>
+    <div id="cvProfileList"></div>
+    <p id="cvProfileEmpty" class="hint">No character profiles saved yet. Create your first profile in the form below.</p>
+  </div>
+
+  <div class="card">
+    <h3>📝 Create / edit production profile</h3>
+    <p class="hint">A profile is independent from a Shorts channel. Save its settings once; enable automatic generation to let its separate worker prepare videos to the daily target.</p>
+    <form id="cvProfileForm">
+      <input id="cvProfileId" type="hidden">
+      <div class="cv-form-grid">
+        <div class="field"><label for="cvProfileName">Profile name</label><input id="cvProfileName" maxlength="100" required placeholder="e.g. The Lighthouse Drama"></div>
+        <div class="field"><label for="cvNiche">Story niche</label><select id="cvNiche" required></select></div>
+        <div class="field"><label for="cvDailyTarget">Videos to prepare per day</label><input id="cvDailyTarget" type="number" min="1" max="20" value="1" required></div>
+        <div class="field"><label for="cvRuntime">Target runtime (minutes)</label><input id="cvRuntime" type="number" min="1" max="60" value="10" required></div>
+        <div class="field"><label for="cvSceneDuration">Scene duration (seconds)</label><input id="cvSceneDuration" type="number" min="2" max="60" value="10" required></div>
+        <div class="field"><label for="cvAspectRatio">Aspect ratio</label><select id="cvAspectRatio"><option value="16:9">16:9 cinematic</option><option value="9:16">9:16 vertical</option><option value="1:1">1:1 square</option></select></div>
+        <div class="field"><label for="cvVisualStyle">Visual style</label><select id="cvVisualStyle"></select></div>
+        <div class="field"><label for="cvLanguage">Language</label><select id="cvLanguage"></select></div>
+        <div class="field"><label for="cvVoice">Narration voice</label><select id="cvVoice"></select></div>
+        <div class="field"><label for="cvVoiceTreatment">Voice treatment</label><select id="cvVoiceTreatment"></select></div>
+      </div>
+      <div id="cvCustomNicheField" class="field hidden"><label for="cvCustomNiche">Custom niche description</label><textarea id="cvCustomNiche" rows="2" maxlength="1000" placeholder="Describe the themes and subject matter for this channel."></textarea></div>
+      <fieldset class="cv-publishing-settings">
+        <legend>📤 Video publishing</legend>
+        <p class="hint small">Choose which connected account receives this profile’s completed videos. Leave it as review-only to keep videos private in this studio.</p>
+        <div class="field"><label for="cvDestination">Connected publishing destination</label><select id="cvDestination"><option value="none|">Review only — no upload</option></select></div>
+        <label class="check"><input type="checkbox" id="cvAutoPublish"> Allow automatic publishing to this destination without manual preview approval</label>
+        <p class="hint small">Otherwise, open the rendered preview in the job list, approve it, then choose <strong>Publish now</strong> or set a publishing date and time.</p>
+      </fieldset>
+      <div class="cv-automation-options">
+        <label class="check"><input type="checkbox" id="cvAutoGenerate"> Automatically create and generate videos up to this profile's daily target</label>
+      </div>
+      <div class="field"><label for="cvCharacterDescription">Character bible and continuity details</label><textarea id="cvCharacterDescription" rows="5" maxlength="6000" placeholder="Appearance, age, voice qualities, personality, wardrobe, mannerisms, relationships, and facts that must remain consistent."></textarea></div>
+      <div class="field"><label for="cvStoryInstructions">Story and scene instructions</label><textarea id="cvStoryInstructions" rows="5" maxlength="10000" placeholder="Genre, plot, emotional arc, setting, action, camera language, dialogue, pacing, ending, and any constraints."></textarea></div>
+      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+        <button id="cvSaveProfile" type="submit" class="btn">Save profile</button>
+        <button id="cvSaveGenerate" type="submit" class="btn btn-primary">▶ Save &amp; Generate now</button>
+        <button id="cvNewProfile" type="button" class="btn btn-ghost">New profile</button>
+        <button id="cvManageShorts" type="button" class="btn btn-small">Connect/manage YouTube channels</button>
+        <button id="cvManageSocial" type="button" class="btn btn-small">Connect/manage social accounts</button>
+        <span id="cvProfileMessage" class="hint" aria-live="polite"></span>
+      </div>
+    </form>
+    <div id="cvReferenceManager" class="cv-reference-manager">
+      <h4>Authorized character / voice references</h4>
+      <p class="hint small">Upload reference images and voice samples you own or have permission and consent to use. Uploads are stored privately and are not sent to a provider until a supported backend is explicitly selected.</p>
+      <div class="cv-reference-upload">
+        <select id="cvReferenceKind"><option value="image">Character image</option><option value="audio">Voice sample</option></select>
+        <input id="cvReferenceFile" type="file" accept="image/jpeg,image/png,image/webp,audio/*">
+        <input id="cvReferenceCharacter" type="text" maxlength="120" placeholder="Character name (blank = shared reference)">
+        <label class="check"><input type="checkbox" id="cvReferenceAuthorized"> I own or am authorized to use this image/audio</label>
+        <button id="cvUploadReference" type="button" class="btn btn-small">Upload reference</button>
+      </div>
+      <p id="cvReferenceMessage" class="hint" aria-live="polite"></p>
+      <div id="cvReferenceList"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>🎬 Character-video jobs and scene progress</h3>
+    <div id="cvJobList"></div>
+    <p id="cvJobEmpty" class="hint">No jobs yet. Save a profile, then choose Generate now or enable its daily automatic generation target.</p>
+  </div>
+
+  <div class="card">
+    <h3>📜 Character-video activity log</h3>
+    <div id="cvLogList" class="cv-log-list"></div>
+    <p id="cvLogEmpty" class="hint">Character-video events will appear here; these logs are separate from Studio and Clipping logs.</p>
+  </div>
+</section>
+</div>
+
 <!-- SETTINGS PANEL (collapsible overlay) -->
 <div id="settingsPanel" class="settings-panel hidden">
   <div class="settings-overlay"></div>
@@ -508,8 +602,8 @@
           <div class="field"><label for="mOpenai">OpenAI model</label><input id="mOpenai" type="text"></div>
           <div class="field"><label for="mAnthropic">Claude model</label><input id="mAnthropic" type="text"></div>
           <div class="field"><label for="mOpenrouter">OpenRouter model (free tier)</label><input id="mOpenrouter" type="text" placeholder="e.g. meta-llama/llama-3.3-70b-instruct:free"></div>
-          <div class="field"><label for="mNvidia">NVIDIA NIM model</label><input id="mNvidia" type="text" placeholder="meta/llama-3.1-8b-instruct"></div>
-          <div class="field"><label for="mFreemodel">FreeModel model</label><input id="mFreemodel" type="text" placeholder="gpt-6-luna"></div>
+          <div class="field"><label for="mNvidia">NVIDIA NIM model</label><input id="mNvidia" type="text" placeholder="nvidia/nemotron-3.5-bolt-e4b"></div>
+          <div class="field"><label for="mFreemodel">FreeModel text model</label><input id="mFreemodel" type="text" placeholder="gpt-6-luna"></div>
         </details>
         <div class="field">
           <label for="imageProvider">Images</label>
@@ -521,7 +615,7 @@
           <div class="field"><label for="iPollinations">Pollinations model</label><input id="iPollinations" type="text"></div>
           <div class="field"><label for="iGemini">Gemini image model</label><input id="iGemini" type="text"></div>
           <div class="field"><label for="iOpenai">OpenAI image model</label><input id="iOpenai" type="text"></div>
-          <div class="field"><label for="iNvidia">NVIDIA image model</label><input id="iNvidia" type="text" placeholder="black-forest-labs/flux.1-schnell"></div>
+          <div class="field"><label for="iNvidia">NVIDIA NIM image model</label><input id="iNvidia" type="text" placeholder="black-forest-labs/flux.1-schnell"></div>
         </details>
         <div class="field">
           <label for="renderBackend">Video rendering (captions + final video)</label>
@@ -552,6 +646,24 @@
         </details>
         <button id="saveAi" class="btn btn-primary">Save AI settings</button>
         <p id="aiMsg" class="hint"></p>
+      </div>
+
+      <div id="cvProviderSettings" class="card">
+        <h2>Character-video model / API setup</h2>
+        <p class="hint">Separate from Shorts and Long Video providers. Add an OpenRouter key only if you choose to use it; free-only mode rejects paid or unknown prices. Save a model only after checking live capabilities and costs.</p>
+        <p class="hint"><strong>VPS limitation:</strong> this CPU-only VPS cannot realistically run cinematic video-generation weights. No model is installed locally. Free GPU workers must be explicitly started and are not continuously available.</p>
+        <div class="cv-provider-row">
+          <div class="field"><label for="cvOpenRouterKey">OpenRouter video API key (optional)</label><input id="cvOpenRouterKey" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved key"></div>
+          <div class="field"><label for="cvModelSelect">Selected video model</label><select id="cvModelSelect"><option value="">Check live models first</option></select></div>
+          <div class="field"><label for="cvPublicBaseUrl">Public HTTPS base URL for temporary references</label><input id="cvPublicBaseUrl" type="url" placeholder="https://studio.example.com"></div>
+          <label class="check"><input type="checkbox" id="cvAllowPaid"> Allow billable video models</label>
+          <label class="check"><input type="checkbox" id="cvPaidConfirm"> I explicitly accept that billable requests may charge my account</label>
+        </div>
+        <button id="cvSaveProvider" class="btn btn-primary btn-small">Save model/API settings</button>
+        <button id="cvClearApiKey" class="btn btn-danger btn-ghost btn-small">Remove OpenRouter key</button>
+        <button id="cvRefreshModels" class="btn btn-small">Check live models and prices</button>
+        <span id="cvProviderStatus" class="hint small">Checking provider configuration…</span>
+        <div id="cvProviderModels" class="cv-model-list"></div>
       </div>
 
       <div class="card">
@@ -596,7 +708,7 @@
 
       <div class="card">
         <h2>Failure notifications</h2>
-        <p class="hint">Get an alert after generation retries are exhausted or an upload remains pending. Credentials are stored on the server and never returned to the browser.</p>
+        <p class="hint">Get an alert after generation retries are exhausted or an upload remains pending. Credentials are stored on this server and never returned to the browser.</p>
         <p id="notificationSettingsStatus" class="hint"></p>
         <details>
           <summary>Email (SMTP)</summary>
@@ -635,6 +747,6 @@
   <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
 </footer>
 
-<script src="/static/app.js?v=64"></script>
+<script src="/static/app.js?v=71"></script>
 </body>
 </html>

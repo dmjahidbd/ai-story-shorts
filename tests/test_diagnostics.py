@@ -67,6 +67,39 @@ class DiagnosticsTests(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertEqual(result["error"], "unknown diagnostic check")
 
+    def test_typed_command_dispatches_allowlisted_diagnostic(self):
+        with mock.patch.object(server, "_diagnostic_output", return_value="App status") as output:
+            result = server._execute_diagnostic_command("status")
+
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["output"], "App status")
+        output.assert_called_once_with("status")
+
+    def test_typed_command_help_lists_supported_commands(self):
+        result = server._execute_diagnostic_command("help")
+
+        self.assertTrue(result["ok"])
+        self.assertIn("status", result["output"])
+        self.assertIn("storage", result["output"])
+        self.assertIn("No shell commands", result["output"])
+
+    def test_typed_command_rejects_shell_syntax(self):
+        with mock.patch.object(server, "_diagnostic_output") as output:
+            for command in ("rm -rf /", "status; touch /tmp/pwned", "$(whoami)", "status | cat"):
+                with self.subTest(command=command):
+                    result = server._execute_diagnostic_command(command)
+                    self.assertFalse(result["ok"])
+                    self.assertEqual(result["error"], "unsupported command")
+
+        output.assert_not_called()
+
+    def test_typed_command_rejects_invalid_or_oversized_input(self):
+        for command in (None, 42, "x" * 65):
+            with self.subTest(command=command):
+                result = server._execute_diagnostic_command(command)
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["error"], "command must be a string of 1–64 characters")
+
 
 if __name__ == "__main__":
     unittest.main()

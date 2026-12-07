@@ -298,6 +298,11 @@ a:hover { text-decoration: underline; }
 
 /* ---- log ---- */
 .diagnostic-buttons { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.8rem 0; }
+.diagnostic-command-form { margin: 0.8rem 0; }
+.diagnostic-command-form label { display: block; margin-bottom: 0.3rem; font-size: 0.75rem; }
+.diagnostic-command-row { display: flex; gap: 0.45rem; }
+.diagnostic-command-row input { flex: 1; min-width: 0; font-family: ui-monospace, monospace; }
+.diagnostic-command-form .hint { margin-top: 0.35rem; }
 .terminal-screen {
   background: #0e0e11; border: 1px solid var(--border); border-radius: 10px;
   padding: 0.75rem; margin-bottom: 0.7rem;
@@ -645,6 +650,104 @@ details.adv summary { cursor: pointer; font-size: 0.68rem; color: var(--muted); 
   align-items: center;
   gap: 0.4rem;
   flex-wrap: wrap;
+}
+
+/* ---- Independent character-video page ---- */
+.cv-provider-row, .cv-form-grid, .cv-reference-upload {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 0.55rem;
+  align-items: end;
+  margin: 0.5rem 0;
+}
+.cv-provider-row .field, .cv-form-grid .field { margin-bottom: 0.25rem; }
+.cv-publishing-settings {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.65rem 0.75rem;
+  margin: 0.6rem 0;
+}
+.cv-publishing-settings legend { color: var(--gold); font-weight: 600; padding: 0 0.25rem; }
+.cv-publishing-settings .field { max-width: 520px; }
+.cv-publishing-settings .check { margin-top: 0.3rem; }
+.cv-automation-options {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.55rem 0;
+}
+.cv-automation-options .check { margin-top: 0; }
+#cvProviderSettings { scroll-margin-top: 0.75rem; }
+.cv-model-list {
+  max-height: 300px;
+  overflow: auto;
+  margin-top: 0.6rem;
+}
+.cv-model-row, .cv-profile-card, .cv-job-card {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 0.55rem 0.65rem;
+  margin: 0.4rem 0;
+}
+.cv-model-row { display: grid; gap: 0.2rem; }
+.cv-profile-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.cv-profile-primary-action {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  flex-wrap: wrap;
+  margin: 0.5rem 0;
+}
+.cv-progress {
+  height: 7px;
+  overflow: hidden;
+  border-radius: 5px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+.cv-progress span {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  transition: width 0.2s ease;
+}
+.cv-reference-manager {
+  margin-top: 0.8rem;
+  padding-top: 0.6rem;
+  border-top: 1px solid var(--border);
+}
+.cv-reference-upload .check { align-self: center; }
+.cv-log-list { max-height: 260px; overflow: auto; }
+.cv-log-row {
+  display: grid;
+  grid-template-columns: 90px 1fr;
+  gap: 0.5rem;
+  padding: 0.25rem 0;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.68rem;
+}
+.cv-log-row time { color: var(--muted); font-family: ui-monospace, monospace; }
+.cv-scene-list { font-size: 0.68rem; }
+.cv-story-plan, .cv-scenes-plan { margin: 0.5rem 0; }
+.cv-story-plan > p, .cv-story-plan li, .cv-scene p { margin: 0.3rem 0; font-size: 0.68rem; }
+.cv-story-plan h4 { margin: 0.5rem 0 0.25rem; font-size: 0.72rem; color: var(--gold); }
+.cv-story-plan ul { padding-left: 1.1rem; }
+.cv-scene { margin: 0.35rem 0; padding: 0.35rem 0.5rem; border-left: 2px solid var(--gold-dim); }
+.cv-scene-progress { display: grid; gap: 0.3rem; margin: 0.45rem 0; }
+.cv-scene-progress-row { display: grid; grid-template-columns: minmax(140px, 0.7fr) 2fr auto; gap: 0.4rem; align-items: center; padding: 0.3rem 0; border-bottom: 1px solid var(--border); font-size: 0.68rem; }
+.cv-preview { margin: 0.6rem 0; }
+.cv-preview video { display: block; width: min(100%, 900px); max-height: 65vh; background: #000; border-radius: 6px; }
+.bad-text { color: var(--red); }
+@media (max-width: 600px) {
+  .cv-form-grid, .cv-provider-row, .cv-reference-upload { grid-template-columns: 1fr; }
+  .cv-log-row { grid-template-columns: 72px 1fr; }
+  .cv-scene-progress-row { grid-template-columns: 1fr; }
 }
 .clip-source-upload input[type="file"] {
   min-width: 220px;

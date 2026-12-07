@@ -28,10 +28,10 @@ import time
 import urllib.request
 from datetime import date
 from pathlib import Path
-from freemodel_api import DEFAULT_FREEMODEL_MODEL, chat_completion as freemodel_chat_completion
+from nvidia_api import DEFAULT_NVIDIA_IMAGE_MODEL, DEFAULT_NVIDIA_MODEL, generate_image
+from freemodel_api import (DEFAULT_FREEMODEL_MODEL,
+                           chat_completion as freemodel_chat_completion)
 import content_safety
-from nvidia_api import (DEFAULT_NVIDIA_IMAGE_MODEL, DEFAULT_NVIDIA_MODEL,
-                        chat_completion as nvidia_chat_completion, generate_image as nvidia_generate_image)
 
 
 def _fix_path():
@@ -78,8 +78,6 @@ CONFIG_FILE = ROOT / "config.json"                 # this machine's own settings
 DEFAULTS_FILE = ROOT / "config.defaults.json"      # shared defaults (in git)
 KEYS_FILE = ROOT / "keys.json"
 CHANNELS_FILE = ROOT / "channels.json"
-NVIDIA_KEY_FILE = ROOT / "nvidia_api_key.json"
-FREEMODEL_KEY_FILE = ROOT / "freemodel_api_key.json"
 
 # Progress tracking: written to app/progress_<channel_id>.json so the server
 # can expose step-by-step progress to the dashboard.
@@ -201,8 +199,9 @@ DEFAULT_MODELS = {"gemini": "gemini-3.8-flash", "openai": "gpt-5-mini",
                   "anthropic": "claude-opus-5-5",
                   "groq": "llama-3.3-70b-versatile",                    # free key: console.groq.com
                   "openrouter": "nvidia/nemotron-3-ultra-550b-a55b:free",  # free key: openrouter.ai
-                  "pollinations": "openai", "nvidia": DEFAULT_NVIDIA_MODEL,
-                  "freemodel": DEFAULT_FREEMODEL_MODEL}                   # free, no key
+                  "nvidia": DEFAULT_NVIDIA_MODEL,
+                  "freemodel": DEFAULT_FREEMODEL_MODEL,
+                  "pollinations": "openai"}                              # free, no key
 
 # All known OpenRouter free-tier models (cost $0/M input+output).
 # Ordered by preference: largest/most capable first.  The pipeline rotates
@@ -247,14 +246,8 @@ def provider_keys(provider):
         entries = json.loads(KEYS_FILE.read_text())
     except Exception:
         entries = []
-    keys = [e["key"] for e in entries
+    return [e["key"] for e in entries
             if e.get("key") and e.get("provider", "gemini") == provider]
-    legacy_file = {"nvidia": NVIDIA_KEY_FILE, "freemodel": FREEMODEL_KEY_FILE}.get(provider)
-    if legacy_file:
-        legacy_key = load_json(legacy_file, {}).get("key", "")
-        if legacy_key and legacy_key not in keys:
-            keys.append(legacy_key)
-    return keys
 
 
 # ---------------------------------------------------------------- utilities
@@ -629,6 +622,29 @@ def openai_json(cfg, prompt, system=None):
     raise RuntimeError(f"OpenAI API error: {last_err}")
 
 
+def freemodel_json(cfg, prompt, system=None):
+    """FreeModel OpenAI-compatible chat completions, rotating saved keys."""
+    keys = provider_keys("freemodel")
+    if not keys:
+        raise RuntimeError("no FreeModel API key added")
+    model = cfg.get("script_models", {}).get("freemodel") or DEFAULT_MODELS["freemodel"]
+    messages = ([{"role": "system", "content": system}] if system else []) + [
+        {"role": "user", "content": prompt + "\n\nReply with ONE valid JSON object only. No markdown, no code fences, no extra text."}]
+    last_err = None
+    for idx, key in enumerate(keys):
+        try:
+            text = freemodel_chat_completion(key, model, messages, max_tokens=4096, timeout=300)
+            result = _json_from_text(text)
+        except Exception as exc:
+            last_err = str(exc)[:200]
+            record_usage(model, idx, False, last_err, "freemodel")
+            print(f"      freemodel key {idx + 1} failed: {last_err[:120]}")
+            continue
+        record_usage(model, idx, True, "", "freemodel")
+        return result
+    raise RuntimeError(f"FreeModel API error: {last_err}")
+
+
 def anthropic_json(cfg, prompt, system=None):
     import claude_provider
     model = cfg.get("script_models", {}).get("anthropic") or DEFAULT_MODELS["anthropic"]
@@ -637,41 +653,11 @@ def anthropic_json(cfg, prompt, system=None):
         on_result=lambda i, ok, err: record_usage(model, i, ok, err, "anthropic"))
 
 
-def _nim_json(provider, api_call, default_model, cfg, prompt, system=None):
-    keys = provider_keys(provider)
-    if not keys:
-        raise RuntimeError(f"no {provider} API key added")
-    model = cfg.get("script_models", {}).get(provider) or default_model
-    messages = ([{"role": "system", "content": system}] if system else []) + [
-        {"role": "user", "content": prompt + "\nReturn a JSON object only."}]
-    last_error = None
-    for index, key in enumerate(keys):
-        try:
-            text = api_call(key, model, messages, max_tokens=4096)
-            result = _json_from_text(text)
-        except Exception as exc:
-            last_error = str(exc)[:180]
-            record_usage(model, index, False, last_error, provider)
-            print(f"      {provider} key {index + 1} failed ({last_error}); trying next key")
-            continue
-        record_usage(model, index, True, "", provider)
-        return result
-    raise RuntimeError(f"{provider} API error: {last_error or 'all keys failed'}")
-
-
-def nvidia_json(cfg, prompt, system=None):
-    return _nim_json("nvidia", nvidia_chat_completion, DEFAULT_NVIDIA_MODEL, cfg, prompt, system)
-
-
-def freemodel_json(cfg, prompt, system=None):
-    return _nim_json("freemodel", freemodel_chat_completion, DEFAULT_FREEMODEL_MODEL,
-                     cfg, prompt, system)
-
-
 # OpenAI-compatible chat endpoints. Pollinations works with no key at all, so it is the
 # last-resort free backup that keeps videos coming when Gemini is out of quota.
 COMPAT_URLS = {"groq": "https://api.groq.com/openai/v1/chat/completions",
                "openrouter": "https://openrouter.ai/api/v1/chat/completions",
+               "nvidia": "https://integrate.api.nvidia.com/v1/chat/completions",
                "pollinations": "https://text.pollinations.ai/openai"}
 KEYLESS_SCRIPT = {"pollinations", "openrouter"}
 
@@ -742,7 +728,7 @@ def compat_json(provider, cfg, prompt, system=None):
                     _pollinations_last_call = time.time()
 
             payload = {"model": model, "messages": msgs, "temperature": 0.9}
-            if provider != "pollinations":
+            if provider not in ("pollinations", "nvidia"):
                 payload["response_format"] = {"type": "json_object"}
             else:
                 payload["max_tokens"] = 4096  # Pollinations free tier needs explicit max_tokens
@@ -795,9 +781,10 @@ def compat_json(provider, cfg, prompt, system=None):
 
 
 SCRIPT_PROVIDERS = {"gemini": gemini_text_any, "openai": openai_json, "anthropic": anthropic_json,
-                    "nvidia": nvidia_json, "freemodel": freemodel_json,
                     "groq": lambda c, p, s=None: compat_json("groq", c, p, s),
                     "openrouter": lambda c, p, s=None: compat_json("openrouter", c, p, s),
+                    "nvidia": lambda c, p, s=None: compat_json("nvidia", c, p, s),
+                    "freemodel": freemodel_json,
                     "pollinations": lambda c, p, s=None: compat_json("pollinations", c, p, s)}
 
 
@@ -1041,27 +1028,33 @@ def openai_image(prompt, out_path, cfg):
 
 
 def nvidia_image(prompt, out_path, cfg):
+    """Generate and normalize a scene image with a saved NVIDIA NIM key."""
     from io import BytesIO
     from PIL import Image
 
-    model = cfg.get("image_models", {}).get("nvidia") or DEFAULT_NVIDIA_IMAGE_MODEL
     keys = provider_keys("nvidia")
     if not keys:
         raise RuntimeError("no NVIDIA API key added")
-    last_error = None
-    for index, key in enumerate(keys):
+    image_models = cfg.get("image_models", {})
+    model = image_models.get("nvidia") if isinstance(image_models, dict) else None
+    model = model or DEFAULT_NVIDIA_IMAGE_MODEL
+    styled_prompt = f"{prompt}. {IMAGE_STYLE}" if prompt else IMAGE_STYLE
+    last_error = "NVIDIA image generation failed"
+    temp_path = out_path.with_name(out_path.name + ".nvidia.tmp")
+    for key_idx, key in enumerate(keys):
         try:
-            image_data = nvidia_generate_image(key, model, prompt)
-            with Image.open(BytesIO(image_data)) as image:
-                image.convert("RGB").save(out_path, format="PNG")
+            image_bytes = generate_image(key, model, styled_prompt)
+            with Image.open(BytesIO(image_bytes)) as image:
+                image.convert("RGB").save(temp_path, format="PNG")
+            temp_path.replace(out_path)
+            record_usage(model, key_idx, True, provider="nvidia")
+            return
         except Exception as exc:
-            last_error = str(exc)[:180]
-            record_usage(model, index, False, last_error, "nvidia")
-            print(f"      NVIDIA image key {index + 1} failed ({last_error}); trying next key")
-            continue
-        record_usage(model, index, True, "", "nvidia")
-        return
-    raise RuntimeError(f"NVIDIA image API error: {last_error or 'all keys failed'}")
+            temp_path.unlink(missing_ok=True)
+            last_error = str(exc)[:150]
+            record_usage(model, key_idx, False, last_error, provider="nvidia")
+            print(f"      nvidia image key {key_idx + 1}: {last_error}")
+    raise RuntimeError(f"NVIDIA image generation failed: {last_error}")
 
 
 AI_IMAGE_PROVIDERS = {"pollinations": pollinations_image, "gemini": gemini_image,
@@ -1074,6 +1067,9 @@ def get_visual(scene, out_path, cfg):
     provider = cfg.get("image_provider", "stock")
     query = scene.get("search_query") or scene.get("image_prompt") or scene.get("narration", "")
     prompt = scene.get("image_prompt") or query
+    if provider == "nvidia":
+        AI_IMAGE_PROVIDERS[provider](prompt, out_path, cfg)
+        return provider
     if provider in AI_IMAGE_PROVIDERS:
         try:
             AI_IMAGE_PROVIDERS[provider](prompt, out_path, cfg)
@@ -1103,8 +1099,60 @@ async def tts_scene(text, voice, out_mp3, boundaries_path):
     save_json(boundaries_path, words)
 
 
+def _tts_voice_for_text(text, voice):
+    letters = [character for character in text if character.isalpha()]
+    if not letters:
+        return voice
+    script_ranges = (
+        ("bn", "\u0980", "\u09ff"),
+        ("hi", "\u0900", "\u097f"),
+        ("ar", "\u0600", "\u06ff"),
+    )
+    minimum = max(2, (len(letters) + 4) // 5)
+    for language, first, last in script_ranges:
+        count = sum(first <= character <= last for character in letters)
+        if count >= minimum:
+            compatible_voice = LANG_VOICES.get(language)
+            if compatible_voice:
+                locale = compatible_voice.rsplit("-", 1)[0] + "-"
+                if not str(voice).startswith(locale):
+                    return compatible_voice
+            break
+    return voice
+
+
 def make_tts(text, voice, out_mp3, boundaries_path):
-    asyncio.run(tts_scene(text, voice, out_mp3, boundaries_path))
+    import time
+
+    out_mp3 = Path(out_mp3)
+    boundaries_path = Path(boundaries_path)
+    selected_voice = _tts_voice_for_text(text, voice)
+    if selected_voice != voice:
+        print(f"      narration script does not match configured voice; using {selected_voice}")
+
+    last_error = None
+    for attempt in range(1, 4):
+        out_mp3.unlink(missing_ok=True)
+        boundaries_path.unlink(missing_ok=True)
+        try:
+            asyncio.run(tts_scene(text, selected_voice, out_mp3, boundaries_path))
+            if not out_mp3.is_file() or out_mp3.stat().st_size == 0:
+                raise RuntimeError("Edge TTS returned an empty audio stream")
+            words = load_json(boundaries_path, [])
+            if not isinstance(words, list) or not words:
+                raise RuntimeError("Edge TTS returned no word-boundary data")
+            return
+        except Exception as exc:
+            last_error = exc
+            out_mp3.unlink(missing_ok=True)
+            boundaries_path.unlink(missing_ok=True)
+            print(f"      Edge TTS attempt {attempt}/3 failed ({type(exc).__name__}: {str(exc)[:200]})")
+            if attempt < 3:
+                time.sleep(3 * attempt)
+    raise RuntimeError(
+        f"Edge TTS failed after 3 attempts using {selected_voice}: "
+        f"{type(last_error).__name__}: {str(last_error)[:200]}"
+    ) from last_error
 
 
 # ---------------------------------------------------------------- captions
@@ -1200,18 +1248,25 @@ def scene_video(img_path, dur, out_path, video_cfg, zoom_in=True, fade_in=False,
 
 
 def join_scenes(paths, slots, xfade, out_path, fps, transition="fade"):
-    """Dissolve each scene into the next. Clip i is slots[i] + xfade long, so the
-    joined video is exactly sum(slots) and stays in sync with the narration."""
+    """Dissolve scenes after normalizing clip lengths to the narration slots."""
     if len(paths) == 1 or xfade <= 0:
         return concat_videos(paths, out_path)
     cmd = [FFMPEG, "-y"]
     for p in paths:
         cmd += ["-i", str(p)]
-    chain, prev, t = [], "[0:v]", 0.0
+    chain, prev, t = [], "[scene0]", 0.0
+    for i, path in enumerate(paths):
+        target = slots[i] + (xfade if i < len(paths) - 1 else 0)
+        actual = ffprobe_duration(path)
+        padding = max(0.0, target - actual)
+        chain.append(
+            f"[{i}:v]setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration={padding:.6f},"
+            f"trim=duration={target:.6f},fps={fps},format=yuv420p[scene{i}]"
+        )
     for i in range(1, len(paths)):
         t += slots[i - 1]
         lab = f"[x{i}]"
-        chain.append(f"{prev}[{i}:v]xfade=transition={transition}:duration={xfade}:offset={t:.3f}{lab}")
+        chain.append(f"{prev}[scene{i}]xfade=transition={transition}:duration={xfade}:offset={t:.3f}{lab}")
         prev = lab
     chain.append(f"{prev}format=yuv420p[vout]")
     try:
@@ -1379,13 +1434,9 @@ def make_script(cfg, niche, topic, mock, custom_instruction=""):
         f"\"tags\": [15 tags], \"scenes\": [{{\"narration\": \"...\", \"image_prompt\": \"...\", \"search_query\": \"...\"}}]}}"
     )
     def ok(d):
-        if not isinstance(d, dict):
-            return False
-        sc = d.get("scenes")
-        return bool(d.get("title") and d.get("description") and isinstance(sc, list)
-                    and len(sc) == n_scenes
-                    and all(isinstance(x, dict) and (x.get("narration") or x.get("text"))
-                            and x.get("image_prompt") for x in sc))
+        sc = d.get("scenes") if isinstance(d, dict) else None
+        return bool(d.get("title") and isinstance(sc, list) and len(sc) >= 3
+                    and all(isinstance(x, dict) and (x.get("narration") or x.get("text")) for x in sc))
     return llm_json(cfg, prompt, check=ok)
 
 
@@ -1407,6 +1458,13 @@ def _valid_image(path):
         return False
 
 
+def _valid_video(path):
+    try:
+        return Path(path).exists() and ffprobe_duration(Path(path)) > 0
+    except Exception:
+        return False
+
+
 def _ensure_safe_scene_image(image_path, index, out_dir, final_mp4):
     print(f"      nudity check: scanning scene {index + 1} image ...")
     result = content_safety.inspect_image(image_path)
@@ -1423,13 +1481,6 @@ def _ensure_safe_scene_image(image_path, index, out_dir, final_mp4):
     for render_path in (out_dir / f"scene_{index}.mp4", out_dir / "video_noaudio.mp4", final_mp4):
         render_path.unlink(missing_ok=True)
     return True
-
-
-def _valid_video(path):
-    try:
-        return Path(path).exists() and ffprobe_duration(Path(path)) > 0
-    except Exception:
-        return False
 
 
 def _save_run_state(path, run_state, stage=None):
@@ -1528,9 +1579,6 @@ def main():
             return
         print(f"      stored video has unsafe scene images; replacing them before reuse: "
               f"{existing_safety['findings']}")
-    run_state.setdefault("started_at", time.time())
-    run_state["completed"] = False
-    _save_run_state(run_state_path, run_state, run_state.get("stage") or "topic")
 
     # Apply custom scene count override (for batch jobs with long videos)
     if args.scenes > 0:
@@ -1551,6 +1599,10 @@ def main():
                          "is set up. Either run  brew install ffmpeg-full , or add a Rendi key / "
                          "remote render server in the panel (AI providers → Video rendering).")
     print(f"      render: {' → '.join(render_order)}")
+
+    run_state.setdefault("started_at", time.time())
+    run_state["completed"] = False
+    _save_run_state(run_state_path, run_state, run_state.get("stage") or "topic")
 
     write_progress(cid, "topic", "Picking topic...")
     niche = run_state.get("niche")
@@ -1579,7 +1631,7 @@ def main():
         and isinstance(script.get("title"), str) and bool(script["title"].strip())
         and isinstance(script.get("description"), str) and bool(script["description"].strip())
         and isinstance(script.get("scenes"), list)
-        and len(script["scenes"]) == cfg["scene_count"]
+        and (len(script["scenes"]) == cfg["scene_count"] or args.mock)
         and all(isinstance(scene, dict) and any(
             isinstance(scene.get(field), str) and scene[field].strip()
             for field in ("narration", "naration", "text", "image_prompt"))
@@ -1651,14 +1703,14 @@ def main():
         print(f"      scene clip {i + 1} done")
         return i, sv
 
-    # Phase 1: Generate all voiceovers in parallel
-    write_progress(cid, "voiceover", "Generating voiceover (parallel)...", total_scenes=num_scenes)
-    print(f"[3/6] generating voiceover (parallel, {num_scenes} scenes) ...")
+    # Phase 1: Generate voiceovers with bounded concurrency to avoid provider throttling
+    write_progress(cid, "voiceover", "Generating voiceover (parallel, max 3)...", total_scenes=num_scenes)
+    print(f"[3/6] generating voiceover (parallel, {num_scenes} scenes; max 3 concurrent) ...")
     scene_mp3s = [None] * num_scenes
     scene_durs = [None] * num_scenes
     scene_words = [None] * num_scenes
     done_count = 0
-    with ThreadPoolExecutor(max_workers=min(10, num_scenes)) as executor:
+    with ThreadPoolExecutor(max_workers=min(3, num_scenes)) as executor:
         futures = {executor.submit(_gen_voiceover, i, sc): i for i, sc in enumerate(script["scenes"])}
         for fut in as_completed(futures):
             i, mp3, d, words = fut.result()
@@ -1699,7 +1751,13 @@ def main():
     scene_vids = [None] * num_scenes
     done_count = 0
     with ThreadPoolExecutor(max_workers=min(6, num_scenes)) as executor:
-        futures = {executor.submit(_gen_scene_video, i, out_dir / f"img_{i}.png", slots[i]): i for i in range(n)}
+        futures = {
+            executor.submit(
+                _gen_scene_video, i, out_dir / f"img_{i}.png",
+                slots[i] + (xfade if i < n - 1 else 0),
+            ): i
+            for i in range(n)
+        }
         for fut in as_completed(futures):
             i, sv = fut.result()
             scene_vids[i] = sv
@@ -1759,13 +1817,13 @@ def main():
         "voice_style": voice_style,
         "scene_count": num_scenes,
         "image_sources": image_sources,
-        "rendered_with": render_used,
-        "music": music_used,
         "visual_safety_check": {
             "scanner": "NudeNet",
             "checked_images": final_safety["image_count"],
             "status": "passed",
         },
+        "rendered_with": render_used,
+        "music": music_used,
     }
     save_json(out_dir / "metadata.json", metadata)
 

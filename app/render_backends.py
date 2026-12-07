@@ -11,6 +11,7 @@ firewall rejects Python's default HTTP client.
 import json
 import re
 import subprocess
+import tempfile
 import time
 from pathlib import Path
 
@@ -27,12 +28,8 @@ def ffmpeg_has_ass(ffmpeg):
 
 
 # ---------------------------------------------------------------- local
-def render_local(ffmpeg, video, audio, ass, out, watermark_text=None):
-    vf = f"ass={ass}"
-    if watermark_text:
-        # Add watermark text at bottom-right corner
-        vf += f",drawtext=text='{watermark_text}':fontsize=24:fontcolor=white@0.5:borderw=1:bordercolor=black@0.5:x=(w-text_w)-20:y=(h-text_h)-20"
-    subprocess.run([ffmpeg, "-y", "-i", str(video), "-i", str(audio), "-vf", vf]
+def render_local(ffmpeg, video, audio, ass, out):
+    subprocess.run([ffmpeg, "-y", "-i", str(video), "-i", str(audio), "-vf", f"ass={ass}"]
                    + FINAL_ARGS.split() + [str(out)], check=True, capture_output=True, text=True)
 
 
@@ -206,23 +203,79 @@ def backend_order(cfg, ffmpeg, rendi_keys):
     return avail   # auto: local, then rendi, then remote
 
 
-def render_final(cfg, ffmpeg, rendi_keys, video, audio, ass, out, tag, log=print, watermark_text=None):
-    order = backend_order(cfg, ffmpeg, rendi_keys)
-    if not order:
-        raise RuntimeError("no way to render captions: install ffmpeg-full, add a Rendi key, "
-                           "or set a remote render server in the panel")
-    last = None
-    for b in order:
-        try:
-            if b == "local":
-                render_local(ffmpeg, video, audio, ass, out, watermark_text=watermark_text)
-            elif b == "rendi":
-                render_rendi(rendi_keys, video, audio, ass, out, tag, log)
-            else:
-                render_remote(cfg["remote_render_url"], cfg.get("remote_render_token", ""),
-                              video, audio, ass, out)
-            return b
-        except Exception as e:
-            last = e
-            log(f"      render via {b} failed: {str(e)[:200]}")
-    raise last
+def _watermarked_ass(ass, watermark_text):
+    ass_path = Path(ass)
+    content = ass_path.read_text(encoding="utf-8-sig")
+    lines = content.splitlines()
+    styles_index = next((i for i, line in enumerate(lines)
+                         if line.strip().lower() in {"[v4+ styles]", "[v4 styles]"}), None)
+    events_index = next((i for i, line in enumerate(lines)
+                         if line.strip().lower() == "[events]"), None)
+    if styles_index is None or events_index is None:
+        raise RuntimeError("cannot add watermark: ASS styles or events section is missing")
+
+    height_match = re.search(r"(?im)^\s*PlayResY\s*:\s*(\d+)", content)
+    width_match = re.search(r"(?im)^\s*PlayResX\s*:\s*(\d+)", content)
+    height = int(height_match.group(1)) if height_match else 1920
+    width = int(width_match.group(1)) if width_match else 1080
+    font_size = max(18, min(48, round(height * 0.022)))
+    margin = max(16, round(width * 0.03))
+    margin_v = max(16, round(height * 0.025))
+
+    style_name = "Watermark"
+    existing_styles = "\n".join(lines[styles_index + 1:events_index])
+    suffix = 2
+    while re.search(rf"(?im)^Style:\s*{re.escape(style_name)}\s*,", existing_styles):
+        style_name = f"Watermark{suffix}"
+        suffix += 1
+    style = (f"Style: {style_name},Arial,{font_size},&H66FFFFFF,&H000000FF,"
+             f"&H80000000,&H80000000,0,0,0,0,100,100,0,0,1,1,0,9,"
+             f"{margin},{margin},{margin_v},1")
+    lines.insert(events_index, style)
+
+    events_index = next(i for i, line in enumerate(lines) if line.strip().lower() == "[events]")
+    format_index = next((i for i in range(events_index + 1, len(lines))
+                         if lines[i].strip().lower().startswith("format:")), None)
+    if format_index is None:
+        raise RuntimeError("cannot add watermark: ASS events format is missing")
+    text = (str(watermark_text).strip().replace("\r", " ").replace("\n", " ")
+            .replace("\\", "\\\\").replace("{", r"\{").replace("}", r"\}"))
+    lines.insert(format_index + 1,
+                 f"Dialogue: 1,0:00:00.00,9:59:59.99,{style_name},,0,0,{margin_v},,{text}")
+
+    with tempfile.NamedTemporaryFile(
+        mode="w", encoding="utf-8", suffix=ass_path.suffix,
+        prefix=f"{ass_path.stem}-watermark-", dir=ass_path.parent, delete=False,
+    ) as watermarked:
+        watermarked.write("\n".join(lines) + "\n")
+        return Path(watermarked.name)
+
+
+def render_final(cfg, ffmpeg, rendi_keys, video, audio, ass, out, tag, log=print,
+                 watermark_text=None):
+    temporary_ass = (_watermarked_ass(ass, watermark_text)
+                     if watermark_text is not None and str(watermark_text).strip() else None)
+    captions = temporary_ass or ass
+    try:
+        order = backend_order(cfg, ffmpeg, rendi_keys)
+        if not order:
+            raise RuntimeError("no way to render captions: install ffmpeg-full, add a Rendi key, "
+                               "or set a remote render server in the panel")
+        last = None
+        for b in order:
+            try:
+                if b == "local":
+                    render_local(ffmpeg, video, audio, captions, out)
+                elif b == "rendi":
+                    render_rendi(rendi_keys, video, audio, captions, out, tag, log)
+                else:
+                    render_remote(cfg["remote_render_url"], cfg.get("remote_render_token", ""),
+                                  video, audio, captions, out)
+                return b
+            except Exception as e:
+                last = e
+                log(f"      render via {b} failed: {str(e)[:200]}")
+        raise last
+    finally:
+        if temporary_ass:
+            temporary_ass.unlink(missing_ok=True)

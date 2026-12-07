@@ -9,6 +9,7 @@ import json
 import hashlib
 import math
 import os
+import queue as thread_queue
 import re
 import shutil
 import subprocess
@@ -16,6 +17,7 @@ import sys
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime
 from pathlib import Path
 
@@ -32,10 +34,10 @@ def _fix_path():
 
 _fix_path()
 
-from fastapi import FastAPI, File, UploadFile
+from fastapi import FastAPI, File, Form, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parent          # .../ai-story-shorts/app
 sys.path.insert(0, str(ROOT))
@@ -44,8 +46,12 @@ from pipeline import (LANG_NAMES, VOICE_OPTIONS, VOICE_ALIASES, VOICE_STYLE_FILT
 import content_safety  # noqa: E402
 import render_backends  # noqa: E402
 import notifications  # noqa: E402
-from freemodel_api import DEFAULT_FREEMODEL_MODEL, chat_completion as freemodel_chat_completion
-from nvidia_api import DEFAULT_NVIDIA_MODEL, chat_completion as nvidia_chat_completion
+from nvidia_api import DEFAULT_NVIDIA_MODEL, chat_completion  # noqa: E402
+from freemodel_api import (DEFAULT_FREEMODEL_MODEL,
+                           chat_completion as freemodel_chat_completion)  # noqa: E402
+import character_video_store  # noqa: E402
+import character_video_providers  # noqa: E402
+import character_video_pipeline  # noqa: E402
 
 OUT = ROOT / "output"
 CONFIG_FILE = ROOT / "config.json"
@@ -57,8 +63,6 @@ STATIC = ROOT / "static"
 CLIENT_SECRET = ROOT / "client_secret.json"
 # optional Google "Web application" OAuth client: lets the VPS sign in fully automatically
 CLIENT_SECRET_WEB = ROOT / "client_secret_web.json"
-NVIDIA_KEY_FILE = ROOT / "nvidia_api_key.json"
-FREEMODEL_KEY_FILE = ROOT / "freemodel_api_key.json"
 NOTIFICATIONS_FILE = ROOT / "notifications.json"
 NOTIFICATION_STATE_FILE = ROOT / "notification_state.json"
 PIPELINE_ATTEMPTS = 3
@@ -72,10 +76,6 @@ PROVIDERS = {
                "url": "https://platform.openai.com/api-keys"},
     "anthropic": {"label": "Anthropic Claude", "uses": ["script"],
                   "url": "https://console.anthropic.com/settings/keys"},
-    "nvidia": {"label": "NVIDIA NIM", "uses": ["script", "image"],
-               "url": "https://build.nvidia.com/"},
-    "freemodel": {"label": "FreeModel", "uses": ["script"],
-                  "url": "https://freemodel.in/"},
     "pexels": {"label": "Pexels (stock photos)", "uses": ["image"],
                "url": "https://www.pexels.com/api/"},
     "rendi": {"label": "Rendi (cloud FFmpeg)", "uses": ["video rendering"],
@@ -84,6 +84,10 @@ PROVIDERS = {
              "url": "https://console.groq.com/keys"},
     "openrouter": {"label": "OpenRouter (free models)", "uses": ["script"],
                    "url": "https://openrouter.ai/settings/keys"},
+    "nvidia": {"label": "NVIDIA NIM", "uses": ["script"],
+               "url": "https://build.nvidia.com/"},
+    "freemodel": {"label": "FreeModel", "uses": ["script"],
+                  "url": "https://freemodel.in/docs/getting-started"},
     "pollinations": {"label": "Pollinations (free; key optional, removes image limit)",
                      "uses": ["script", "image"], "url": "https://enter.pollinations.ai/"},
     "meta": {"label": "Meta (Instagram + Facebook)", "uses": ["social posting"],
@@ -95,15 +99,14 @@ RENDER_BACKENDS = {
     "rendi": "Rendi cloud FFmpeg (Rendi key)",
     "remote": "My own server / VPS",
 }
-SCRIPT_PROVIDERS = ["gemini", "pollinations", "groq", "openrouter", "openai", "anthropic",
-                    "nvidia", "freemodel"]
+SCRIPT_PROVIDERS = ["gemini", "pollinations", "groq", "openrouter", "nvidia", "openai", "anthropic", "freemodel"]
 KEYLESS = {"pollinations"}   # works with no key at all
 IMAGE_PROVIDERS = {
     "stock": "Stock photos (Pexels if key added, else Openverse) — free",
     "pollinations": "AI images · Pollinations — free (no key: ~1 image/45 s; add free key = faster)",
     "gemini": "AI images · Gemini — needs paid Gemini plan",
     "openai": "AI images · OpenAI — paid OpenAI key",
-    "nvidia": "AI images · NVIDIA NIM — uses the NVIDIA API key",
+    "nvidia": "AI images · NVIDIA NIM — needs NVIDIA API key",
 }
 
 
@@ -129,15 +132,8 @@ def mask(k):
 # ---------------------------------------------------------------- keys
 def all_keys():
     keys = load_json(KEYS_FILE, [])
-    if not isinstance(keys, list):
-        keys = []
     for k in keys:
         k.setdefault("provider", "gemini")
-    for provider, path in (("nvidia", NVIDIA_KEY_FILE), ("freemodel", FREEMODEL_KEY_FILE)):
-        legacy_key = load_json(path, {}).get("key", "")
-        if legacy_key and not any(item.get("key") == legacy_key for item in keys):
-            keys.append({"id": f"legacy-{provider}", "provider": provider,
-                         "label": f"Saved {provider} key", "key": legacy_key})
     return keys
 
 
@@ -194,22 +190,6 @@ def test_provider_key(provider, key):
     if provider == "anthropic":
         import claude_provider
         return claude_provider.test_key(key)
-    if provider == "nvidia":
-        try:
-            nvidia_chat_completion(key, DEFAULT_NVIDIA_MODEL,
-                                   [{"role": "user", "content": "Reply with OK only."}],
-                                   max_tokens=16, timeout=30)
-            return True, ""
-        except Exception as exc:
-            return False, str(exc)[:200]
-    if provider == "freemodel":
-        try:
-            freemodel_chat_completion(key, DEFAULT_FREEMODEL_MODEL,
-                                      [{"role": "user", "content": "Reply with OK only."}],
-                                      max_tokens=16, timeout=30)
-            return True, ""
-        except Exception as exc:
-            return False, str(exc)[:200]
     if provider == "rendi":
         return render_backends.rendi_test_key(key)
     if provider in ("groq", "openrouter"):
@@ -219,6 +199,22 @@ def test_provider_key(provider, key):
         if err:
             return False, err
         return (False, str(data["error"])[:200]) if data.get("error") else (True, "")
+    if provider == "nvidia":
+        try:
+            chat_completion(key, DEFAULT_NVIDIA_MODEL,
+                            [{"role": "user", "content": "Reply with OK only."}],
+                            max_tokens=16, timeout=30)
+        except Exception as exc:
+            return False, str(exc)[:200]
+        return True, ""
+    if provider == "freemodel":
+        try:
+            freemodel_chat_completion(key, DEFAULT_FREEMODEL_MODEL,
+                                      [{"role": "user", "content": "Reply with OK only."}],
+                                      max_tokens=16, timeout=30)
+        except Exception as exc:
+            return False, str(exc)[:200]
+        return True, ""
     if provider == "pollinations":
         return True, ""
     if provider == "pexels":
@@ -365,8 +361,7 @@ def _configured_notification_settings():
 
 def _safe_log_text(text):
     secrets = [item.get("key", "") for item in all_keys()]
-    settings = _configured_notification_settings()
-    for channel in settings.values():
+    for channel in _configured_notification_settings().values():
         secrets.extend(value for name, value in channel.items()
                        if name in ("password", "bot_token", "auth_token") and value)
     for secret in secrets:
@@ -562,7 +557,7 @@ def run_pipeline(cid, trigger):
     folder = None
     try:
         if not has_script_key():
-            S.log("no AI key for script writing — add a Gemini, OpenAI or Claude key in the panel")
+            S.log("no AI key for script writing — add a supported provider key in the panel")
             S.last_outcome = "failed: no API key"
             return
         unfinished = None if trigger.startswith("topic:") else find_unfinished_run_date(cid)
@@ -974,12 +969,13 @@ def upload_pending():
     n = 0
     if OUT.exists():
         for d in sorted(OUT.iterdir()):
-            if d.name != "clips" and d.is_dir():
-                result = upload_one(d)
-                if result in (False, "failed"):
-                    break
-                if result not in (None, "offline"):
-                    n += 1
+            if d.name == "clips" or not d.is_dir():
+                continue
+            result = upload_one(d)
+            if result == "failed":
+                break
+            if result not in (None, "offline"):
+                n += 1
     if n == 0:
         S.log("no pending uploads")
     return n
@@ -1249,6 +1245,9 @@ async def no_stale_ui(request: Request, call_next):
 async def require_login(request: Request, call_next):
     # Allow static assets, login page, and public endpoints without auth
     if not AUTH_HASH or request.url.path in ("/login", "/favicon.ico", "/api/reset-credentials", "/oauth2callback", "/drive/oauth2callback", "/meta/oauth2callback", "/tiktok/oauth2callback"):
+        return await call_next(request)
+    if (request.method == "GET" and
+            request.url.path.startswith("/api/character-videos/public-reference/")):
         return await call_next(request)
     # Allow static files (JS, CSS, images, fonts, etc.) so the dashboard can load
     if any(request.url.path.endswith(ext) for ext in (".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot")):
@@ -1585,64 +1584,41 @@ class KeyIn(BaseModel):
     test: bool = True
 
 
-class EmailNotificationIn(BaseModel):
-    enabled: bool = False
-    smtp_host: str = ""
-    smtp_port: int = 587
-    username: str = ""
-    password: str = ""
-    sender: str = ""
-    recipient: str = ""
-    use_ssl: bool = False
-
-
-class TelegramNotificationIn(BaseModel):
-    enabled: bool = False
-    bot_token: str = ""
-    chat_id: str = ""
-
-
-class WhatsAppNotificationIn(BaseModel):
-    enabled: bool = False
-    account_sid: str = ""
-    auth_token: str = ""
-    from_number: str = ""
-    to_number: str = ""
-
-
 class NotificationSettingsIn(BaseModel):
-    email: EmailNotificationIn = Field(default_factory=EmailNotificationIn)
-    telegram: TelegramNotificationIn = Field(default_factory=TelegramNotificationIn)
-    whatsapp: WhatsAppNotificationIn = Field(default_factory=WhatsAppNotificationIn)
+    email: dict = {}
+    telegram: dict = {}
+    whatsapp: dict = {}
 
 
 @app.post("/api/notifications")
 def set_notification_settings(settings: NotificationSettingsIn):
-    updated = settings.model_dump() if hasattr(settings, "model_dump") else settings.dict()
+    submitted = settings.dict()
     existing = _configured_notification_settings()
-    secret_fields = {"email": ("password",), "telegram": ("bot_token",),
-                     "whatsapp": ("account_sid", "auth_token")}
-    for channel, fields in secret_fields.items():
+    for channel, fields in {"email": ("password",), "telegram": ("bot_token",),
+                            "whatsapp": ("account_sid", "auth_token")}.items():
         for field in fields:
-            if not updated[channel].get(field):
-                updated[channel][field] = existing[channel].get(field, "")
-
-    email = updated["email"]
-    if email["enabled"] and not all(email.get(field) for field in ("smtp_host", "sender", "recipient")):
+            if not submitted[channel].get(field):
+                submitted[channel][field] = existing[channel].get(field, "")
+    email = submitted["email"]
+    if email.get("enabled") and not all(email.get(field) for field in ("smtp_host", "sender", "recipient")):
         return {"ok": False, "error": "Email requires an SMTP host, sender, and recipient"}
-    if not 1 <= email["smtp_port"] <= 65535:
+    try:
+        port = int(email.get("smtp_port") or 587)
+    except (TypeError, ValueError):
+        return {"ok": False, "error": "SMTP port must be a number"}
+    if not 1 <= port <= 65535:
         return {"ok": False, "error": "SMTP port must be between 1 and 65535"}
-    telegram = updated["telegram"]
-    if telegram["enabled"] and not all(telegram.get(field) for field in ("bot_token", "chat_id")):
+    email["smtp_port"] = port
+    telegram = submitted["telegram"]
+    if telegram.get("enabled") and not all(telegram.get(field) for field in ("bot_token", "chat_id")):
         return {"ok": False, "error": "Telegram requires a bot token and chat ID"}
-    whatsapp = updated["whatsapp"]
-    if whatsapp["enabled"] and not all(whatsapp.get(field) for field in
-                                       ("account_sid", "auth_token", "from_number", "to_number")):
+    whatsapp = submitted["whatsapp"]
+    if whatsapp.get("enabled") and not all(whatsapp.get(field) for field in
+                                           ("account_sid", "auth_token", "from_number", "to_number")):
         return {"ok": False, "error": "WhatsApp requires Twilio credentials and both phone numbers"}
-
-    notifications.save_settings(NOTIFICATIONS_FILE, updated)
+    notifications.save_settings(NOTIFICATIONS_FILE, submitted)
     S.log("failure notification settings saved")
-    return {"ok": True, "notifications": notifications.public_status(updated)}
+    return {"ok": True, "notifications": notifications.public_status(submitted)}
 
 
 @app.post("/api/notifications/test")
@@ -1688,7 +1664,7 @@ def add_key(k: KeyIn):
     if k.provider not in PROVIDERS:
         return {"ok": False, "error": "unknown provider"}
     keys = load_json(KEYS_FILE, [])
-    if any(x["key"] == key for x in all_keys()):
+    if any(x["key"] == key for x in keys):
         return {"ok": False, "error": "key already added"}
     if k.test:
         ok, err = test_provider_key(k.provider, key)
@@ -1698,20 +1674,14 @@ def add_key(k: KeyIn):
     keys.append({"id": uuid.uuid4().hex[:8], "provider": k.provider,
                  "label": k.label.strip() or f"{k.provider} key {n}", "key": key})
     save_json(KEYS_FILE, keys)
-    os.chmod(KEYS_FILE, 0o600)
     S.log(f"{PROVIDERS[k.provider]['label']} key added ({n} for this provider)")
     return {"ok": True}
 
 
 @app.delete("/api/keys/{key_id}")
 def del_key(key_id: str):
-    legacy_files = {"legacy-nvidia": NVIDIA_KEY_FILE, "legacy-freemodel": FREEMODEL_KEY_FILE}
-    if key_id in legacy_files:
-        legacy_files[key_id].unlink(missing_ok=True)
-        return {"ok": True}
     keys = [k for k in load_json(KEYS_FILE, []) if k["id"] != key_id]
     save_json(KEYS_FILE, keys)
-    os.chmod(KEYS_FILE, 0o600)
     return {"ok": True}
 
 
@@ -3180,6 +3150,37 @@ def diagnostics(check: str):
     return {"ok": True, "output": _diagnostic_output(check)}
 
 
+_DIAGNOSTIC_COMMANDS = {
+    "status": "status",
+    "errors": "errors",
+    "safety": "safety",
+    "storage": "storage",
+    "all": "all",
+}
+_DIAGNOSTIC_HELP = (
+    "Supported commands: help, status, errors, safety, storage, all.\n"
+    "These are predefined read-only checks. No shell commands are executed."
+)
+
+
+def _execute_diagnostic_command(command):
+    if not isinstance(command, str) or not command.strip() or len(command) > 64:
+        return {"ok": False, "error": "command must be a string of 1–64 characters"}
+
+    normalized = command.strip().casefold()
+    if normalized in {"help", "?"}:
+        return {"ok": True, "output": _DIAGNOSTIC_HELP}
+    check = _DIAGNOSTIC_COMMANDS.get(normalized)
+    if check is None:
+        return {"ok": False, "error": "unsupported command", "help": _DIAGNOSTIC_HELP}
+    return {"ok": True, "output": _diagnostic_output(check)}
+
+
+@app.post("/api/diagnostics/command")
+def diagnostic_command(payload: dict):
+    return _execute_diagnostic_command(payload.get("command"))
+
+
 @app.get("/api/logs")
 def logs():
     with S.lock:
@@ -3192,6 +3193,12 @@ app.mount("/static", StaticFiles(directory=str(STATIC), html=False), name="stati
 @app.on_event("startup")
 def _start():
     migrate()
+    character_video_store.recover_interrupted_jobs()
+    restore_character_video_jobs()
+    start_character_video_planner()
+    start_character_video_worker()
+    start_character_video_publish_scheduler()
+    start_character_video_auto_scheduler()
     recover_interrupted_clip_jobs()
     # Restore persisted queue from disk
     saved = load_queue()
@@ -3227,6 +3234,1303 @@ def _start():
     threading.Thread(target=clip_auto_scheduler_loop, daemon=True).start()
     threading.Thread(target=clip_upload_scheduler_loop, daemon=True).start()
     S.log("studio backend started" + (" (login required)" if AUTH_HASH else " — open http://localhost:8000"))
+
+
+# ---------------------------------------------------------------------------
+# Independent Character Videos profiles and draft jobs
+# ---------------------------------------------------------------------------
+
+def _character_video_destinations():
+    destinations = []
+    for channel in load_channels():
+        if is_connected(channel):
+            destinations.append({"platform": "youtube", "id": channel["id"],
+                                 "name": channel.get("name") or "YouTube channel"})
+    social = get_social_media_accounts()
+    for platform in ("facebook", "instagram", "tiktok"):
+        for account in social.get(platform, []):
+            if not isinstance(account, dict) or not account.get("id"):
+                continue
+            destinations.append({"platform": platform, "id": str(account["id"]),
+                                 "name": account.get("name") or account.get("username") or platform.title()})
+    return destinations
+
+
+def _validate_character_destination(profile):
+    platform = profile.get("destination_platform", "none")
+    destination_id = profile.get("destination_id", "")
+    if platform == "none":
+        return True
+    return any(item["platform"] == platform and item["id"] == destination_id
+               for item in _character_video_destinations())
+
+
+def _validate_character_niche(profile):
+    niche = str(profile.get("niche") or "history_disasters")
+    configured_niches = cfg().get("niches", [])
+    if niche == "custom":
+        return bool(str(profile.get("custom_niche") or "").strip())
+    return niche in configured_niches
+
+
+def _character_profile_response(profile):
+    result = dict(profile)
+    result["references"] = [
+        {**reference, "url": f"/api/character-videos/profiles/{profile['id']}/references/{reference['id']}"}
+        for reference in profile.get("references", [])
+    ]
+    return result
+
+
+class CharacterVideoProfileIn(BaseModel):
+    name: str = ""
+    niche: str = "history_disasters"
+    custom_niche: str = ""
+    daily_video_target: int = 1
+    auto_generate: bool = False
+    auto_publish: bool = False
+    target_runtime_minutes: int = 10
+    scene_duration_seconds: int = 10
+    aspect_ratio: str = "16:9"
+    visual_style: str = "realistic"
+    language: str = "en"
+    voice_id: str = ""
+    voice_treatment: str = "natural"
+    character_description: str = ""
+    story_instructions: str = ""
+    destination_platform: str = "none"
+    destination_id: str = ""
+
+
+class CharacterVideoJobIn(BaseModel):
+    profile_id: str
+
+
+class CharacterVideoSceneBatchIn(BaseModel):
+    batch_size: int = character_video_pipeline.SCENE_BATCH_DEFAULT
+
+
+class CharacterVideoSceneRetryIn(BaseModel):
+    confirm_unknown_submission: bool = False
+
+
+class CharacterVideoScheduleIn(BaseModel):
+    publish_at: str
+
+
+class CharacterVideoProviderSettingsIn(BaseModel):
+    openrouter_api_key: str = ""
+    clear_api_key: bool = False
+    selected_model_id: str = ""
+    public_base_url: str = ""
+    allow_paid_models: bool = False
+    confirm_paid_models: bool = False
+
+
+@app.get("/api/character-videos")
+def character_video_bootstrap():
+    provider_settings = character_video_store.load_provider_settings()
+    config = cfg()
+    niche_prompts = config.get("niche_prompts", {})
+    niches = [{"id": niche, "name": niche.replace("_", " ").title(),
+               "description": niche_prompts.get(niche, "")}
+              for niche in config.get("niches", [])]
+    niches.append({"id": "custom", "name": "Custom niche", "description": ""})
+    return {
+        "ok": True,
+        "profiles": [_character_profile_response(profile)
+                     for profile in character_video_store.list_profiles()],
+        "jobs": character_video_store.list_jobs(),
+        "destinations": _character_video_destinations(),
+        "visual_styles": character_video_store.VISUAL_STYLES,
+        "niches": niches,
+        "voice_treatments": character_video_store.VOICE_TREATMENTS,
+        "languages": LANG_NAMES,
+        "voices": VOICE_OPTIONS,
+        "provider": {
+            "name": "OpenRouter video API",
+            "api_key_configured": bool(provider_settings.get("openrouter_api_key")),
+            "allow_paid_models": provider_settings.get("allow_paid_models") is True,
+            "free_only": provider_settings.get("allow_paid_models") is not True,
+            "selected_model_id": provider_settings.get("selected_model_id", ""),
+            "public_base_url": provider_settings.get("public_base_url", ""),
+        },
+    }
+
+
+@app.get("/api/character-videos/providers")
+def character_video_provider_models():
+    settings = character_video_store.load_provider_settings()
+    try:
+        models = character_video_providers.discover_openrouter_video_models(
+            settings.get("openrouter_api_key") or None)
+    except character_video_providers.VideoProviderError as exc:
+        return {"ok": False, "error": str(exc), "models": []}
+    available = []
+    for model in models:
+        caps = character_video_providers.model_capabilities(model)
+        pricing = caps.get("pricing_skus")
+        if not isinstance(pricing, dict) or not pricing:
+            pricing = {"status": "unknown — rejected in free-only mode"}
+        available.append({
+            "id": str(model.get("id"))[:200],
+            "name": str(model.get("name") or model.get("id"))[:200],
+            "pricing_skus": pricing,
+            "cost_verified_zero": caps.get("cost_verified_zero", False),
+            "capabilities": caps,
+            "eligible_free_reference_video": (
+                caps.get("cost_verified_zero") and caps.get("reference_conditioning")
+                and isinstance(caps.get("supported_durations"), list)
+                and isinstance(caps.get("supported_aspect_ratios"), list)
+            ),
+            "eligible_billable_reference_video": (
+                caps.get("pricing_verified") and caps.get("reference_conditioning")
+                and isinstance(caps.get("supported_durations"), list)
+                and isinstance(caps.get("supported_aspect_ratios"), list)
+            ),
+        })
+    return {"ok": True, "models": available,
+            "free_reference_models": sum(item["eligible_free_reference_video"] for item in available),
+            "message": "Models without verified zero pricing or explicit input capabilities are not eligible."}
+
+
+@app.post("/api/character-videos/provider-settings")
+def save_character_video_provider_settings(req: CharacterVideoProviderSettingsIn):
+    if len(req.openrouter_api_key) > 500:
+        return {"ok": False, "error": "OpenRouter API key is too long"}
+    if len(req.selected_model_id) > 200 or len(req.public_base_url) > 500:
+        return {"ok": False, "error": "model selection or public reference URL is too long"}
+    if req.allow_paid_models and not req.confirm_paid_models:
+        return {"ok": False, "error": "Confirm the explicit billable-model opt-in first"}
+    current = character_video_store.load_provider_settings()
+    if req.clear_api_key:
+        api_key = ""
+    elif req.openrouter_api_key.strip() and req.openrouter_api_key.strip() != "***configured***":
+        api_key = req.openrouter_api_key.strip()
+    else:
+        api_key = current.get("openrouter_api_key", "")
+    try:
+        saved = character_video_store.save_provider_settings({
+            "openrouter_api_key": api_key,
+            "allow_paid_models": req.allow_paid_models,
+            "selected_model_id": req.selected_model_id,
+            "public_base_url": req.public_base_url,
+        })
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    character_video_store.append_log(
+        "OpenRouter provider settings updated; "
+        + ("billable models explicitly enabled." if saved["allow_paid_models"] else "free-only mode enabled."))
+    return {"ok": True, "api_key_configured": bool(saved["openrouter_api_key"]),
+            "allow_paid_models": saved["allow_paid_models"],
+            "free_only": not saved["allow_paid_models"],
+            "selected_model_id": saved["selected_model_id"],
+            "public_base_url": saved["public_base_url"]}
+
+
+@app.post("/api/character-videos/profiles")
+def create_character_video_profile(req: CharacterVideoProfileIn):
+    data = req.model_dump(exclude_unset=True)
+    try:
+        validated = character_video_store.validate_profile(data)
+        if not _validate_character_niche(validated):
+            return {"ok": False, "error": "select a configured niche or provide a custom niche description"}
+        if not _validate_character_destination(validated):
+            return {"ok": False, "error": "selected publishing destination is no longer connected"}
+        profile = character_video_store.create_profile(data)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    character_video_store.append_log(f"Saved character-video profile: {profile['name']}")
+    return {"ok": True, "profile": _character_profile_response(profile)}
+
+
+@app.put("/api/character-videos/profiles/{profile_id}")
+def update_character_video_profile(profile_id: str, req: CharacterVideoProfileIn):
+    current = character_video_store.get_profile(profile_id)
+    if not current:
+        return {"ok": False, "error": "character profile not found"}
+    data = req.model_dump(exclude_unset=True)
+    try:
+        validated = character_video_store.validate_profile(data, current)
+        if not _validate_character_niche(validated):
+            return {"ok": False, "error": "select a configured niche or provide a custom niche description"}
+        if not _validate_character_destination(validated):
+            return {"ok": False, "error": "selected publishing destination is no longer connected"}
+        profile = character_video_store.update_profile(profile_id, data)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    character_video_store.append_log(f"Updated character-video profile: {profile['name']}")
+    return {"ok": True, "profile": _character_profile_response(profile)}
+
+
+@app.post("/api/character-videos/profiles/{profile_id}/duplicate")
+def duplicate_character_video_profile(profile_id: str):
+    try:
+        profile = character_video_store.duplicate_profile(profile_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not profile:
+        return {"ok": False, "error": "character profile not found"}
+    character_video_store.append_log(f"Duplicated character-video profile: {profile['name']}")
+    return {"ok": True, "profile": _character_profile_response(profile)}
+
+
+@app.delete("/api/character-videos/profiles/{profile_id}")
+def delete_character_video_profile(profile_id: str):
+    try:
+        deleted = character_video_store.delete_profile(profile_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    if deleted:
+        character_video_store.append_log(f"Deleted character-video profile {profile_id}")
+    return {"ok": deleted, "error": "character profile not found" if not deleted else ""}
+
+
+def _valid_character_reference_bytes(path, kind, extension):
+    if kind == "image":
+        try:
+            from PIL import Image
+            with Image.open(path) as image:
+                image.verify()
+            return True
+        except Exception:
+            return False
+    try:
+        with Path(path).open("rb") as source:
+            header = source.read(16)
+        if extension == ".wav":
+            return header.startswith(b"RIFF") and header[8:12] == b"WAVE"
+        if extension == ".flac":
+            return header.startswith(b"fLaC")
+        if extension == ".ogg":
+            return header.startswith(b"OggS")
+        if extension == ".m4a":
+            return header[4:8] == b"ftyp"
+        if extension == ".mp3":
+            return header.startswith(b"ID3") or (len(header) > 1 and header[0] == 0xFF and header[1] & 0xE0 == 0xE0)
+    except OSError:
+        return False
+    return False
+
+
+@app.post("/api/character-videos/profiles/{profile_id}/references")
+async def upload_character_video_reference(profile_id: str, kind: str = Form(...),
+                                           authorized: bool = Form(False), character_name: str = Form(""),
+                                           file: UploadFile = File(...)):
+    profile = character_video_store.get_profile(profile_id)
+    if not profile:
+        return {"ok": False, "error": "character profile not found"}
+    if not authorized:
+        return {"ok": False, "error": "confirm that you own or are authorized to use this reference"}
+    if kind not in character_video_store.REFERENCE_EXTENSIONS:
+        return {"ok": False, "error": "reference type must be image or audio"}
+    extension = Path(file.filename or "").suffix.lower()
+    if extension not in character_video_store.REFERENCE_EXTENSIONS[kind]:
+        return {"ok": False, "error": f"unsupported {kind} file type"}
+    assets_dir = character_video_store.ASSETS_DIR
+    assets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+    try:
+        assets_dir.chmod(0o700)
+    except OSError:
+        pass
+    asset_id = uuid.uuid4().hex
+    temp_path = assets_dir / f".upload-{asset_id}.part"
+    final_path = assets_dir / f"{profile_id}_{asset_id}{extension}"
+    size = 0
+    try:
+        with temp_path.open("wb") as target:
+            while True:
+                chunk = await file.read(1024 * 1024)
+                if not chunk:
+                    break
+                size += len(chunk)
+                if size > character_video_store.MAX_REFERENCE_BYTES:
+                    raise ValueError("reference file exceeds the 25 MB limit")
+                target.write(chunk)
+        if size == 0 or not _valid_character_reference_bytes(temp_path, kind, extension):
+            raise ValueError("file contents do not match a supported image or audio format")
+        temp_path.chmod(0o600)
+        os.replace(temp_path, final_path)
+        final_path.chmod(0o600)
+        original_name = Path(file.filename or f"reference{extension}").name
+        original_name = re.sub(r"[\x00-\x1f\x7f]", "", original_name)[:180]
+        character_name = re.sub(r"[\x00-\x1f\x7f]", "", character_name).strip()[:120]
+        metadata = {"id": asset_id, "kind": kind, "filename": original_name,
+                    "extension": extension, "size": size, "content_type": file.content_type or "",
+                    "character_name": character_name, "created_at": time.time(), "authorized": True}
+        if not character_video_store.add_reference(profile_id, metadata):
+            final_path.unlink(missing_ok=True)
+            return {"ok": False, "error": "character profile not found"}
+        character_video_store.append_log(
+            f"Added authorized {kind} reference to profile {profile.get('name')}")
+        return {"ok": True, "reference": {
+            **metadata, "url": f"/api/character-videos/profiles/{profile_id}/references/{asset_id}"}}
+    except ValueError as exc:
+        temp_path.unlink(missing_ok=True)
+        final_path.unlink(missing_ok=True)
+        return {"ok": False, "error": str(exc)}
+    except OSError as exc:
+        temp_path.unlink(missing_ok=True)
+        final_path.unlink(missing_ok=True)
+        return {"ok": False, "error": f"could not store reference: {exc}"}
+    finally:
+        await file.close()
+
+
+@app.get("/api/character-videos/profiles/{profile_id}/references/{asset_id}")
+def get_character_video_reference(profile_id: str, asset_id: str):
+    reference = character_video_store.get_reference(profile_id, asset_id)
+    path = character_video_store.reference_path(profile_id, asset_id)
+    if not reference or not path:
+        return JSONResponse({"ok": False, "error": "reference asset not found"}, status_code=404)
+    media_types = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
+                   ".webp": "image/webp", ".wav": "audio/wav", ".mp3": "audio/mpeg",
+                   ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".flac": "audio/flac"}
+    return FileResponse(path, media_type=media_types.get(path.suffix, "application/octet-stream"),
+                        filename=reference.get("filename", path.name))
+
+
+def _character_video_reference_signature(profile_id, asset_id, expires):
+    message = f"character-video-reference:{profile_id}:{asset_id}:{expires}".encode("utf-8")
+    return hmac.new(AUTH_SECRET, message, hashlib.sha256).hexdigest()
+
+
+def _character_video_reference_url(profile_id, asset_id, *, ttl_seconds=900):
+    settings = character_video_store.load_provider_settings()
+    public_base = str(settings.get("public_base_url") or "").rstrip("/")
+    if not public_base:
+        raise character_video_store.StoreError("set the public HTTPS base URL before using reference-conditioned generation")
+    expires = int(time.time()) + min(max(int(ttl_seconds), 60), 3600)
+    signature = _character_video_reference_signature(profile_id, asset_id, expires)
+    return (f"{public_base}/api/character-videos/public-reference/{profile_id}/{asset_id}"
+            f"?expires={expires}&signature={signature}")
+
+
+@app.get("/api/character-videos/public-reference/{profile_id}/{asset_id}")
+def get_signed_character_video_reference(profile_id: str, asset_id: str,
+                                         expires: int, signature: str):
+    now = int(time.time())
+    if expires < now or expires > now + 3600:
+        return JSONResponse({"ok": False, "error": "signed reference URL expired"}, status_code=403)
+    expected = _character_video_reference_signature(profile_id, asset_id, expires)
+    if not hmac.compare_digest(str(signature or ""), expected):
+        return JSONResponse({"ok": False, "error": "invalid reference signature"}, status_code=403)
+    reference = character_video_store.get_reference(profile_id, asset_id)
+    path = character_video_store.reference_path(profile_id, asset_id)
+    if not reference or reference.get("authorized") is not True or reference.get("kind") != "image" or not path:
+        return JSONResponse({"ok": False, "error": "authorized image reference not found"}, status_code=404)
+    media_types = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png", ".webp": "image/webp"}
+    return FileResponse(path, media_type=media_types.get(path.suffix, "application/octet-stream"),
+                        headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
+
+
+@app.delete("/api/character-videos/profiles/{profile_id}/references/{asset_id}")
+def delete_character_video_reference(profile_id: str, asset_id: str):
+    try:
+        reference = character_video_store.remove_reference(profile_id, asset_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    if reference:
+        character_video_store.append_log(f"Removed reference from profile {profile_id}")
+    return {"ok": bool(reference), "error": "reference asset not found" if not reference else ""}
+
+
+@app.get("/api/character-videos/jobs")
+def list_character_video_jobs():
+    return {"ok": True, "jobs": character_video_store.list_jobs()}
+
+
+CHARACTER_VIDEO_QUEUE = thread_queue.Queue()
+CHARACTER_VIDEO_QUEUE_LOCK = threading.Lock()
+CHARACTER_VIDEO_QUEUED_IDS = set()
+CHARACTER_VIDEO_WORKER_STARTED = False
+CHARACTER_VIDEO_PLAN_QUEUE = thread_queue.Queue()
+CHARACTER_VIDEO_PLAN_QUEUE_LOCK = threading.Lock()
+CHARACTER_VIDEO_PLAN_QUEUED_IDS = set()
+CHARACTER_VIDEO_PLANNER_STARTED = False
+CHARACTER_VIDEO_SCENE_PROGRESS_LOCK = threading.Lock()
+CHARACTER_VIDEO_SCENE_WORKERS = 3
+CHARACTER_VIDEO_PUBLISH_SCHEDULER_STARTED = False
+CHARACTER_VIDEO_PUBLISH_SCHEDULER_LOCK = threading.Lock()
+CHARACTER_VIDEO_AUTO_SCHEDULER_STARTED = False
+CHARACTER_VIDEO_AUTO_SCHEDULER_LOCK = threading.Lock()
+
+
+def _character_video_job_canceled(job_id):
+    job = character_video_store.get_job(job_id)
+    return not job or job.get("status") == "canceled"
+
+
+def _character_video_scene_checkpoint(job_id, scene_index, updates):
+    with CHARACTER_VIDEO_SCENE_PROGRESS_LOCK:
+        job = character_video_store.get_job(job_id)
+        if not job or job.get("status") == "canceled":
+            return
+        progress = list(job.get("scene_progress") or [])
+        index = next((i for i, item in enumerate(progress) if item.get("index") == scene_index), None)
+        item = dict(progress[index]) if index is not None else {"index": scene_index, "attempt": 0}
+        updates = dict(updates or {})
+        if updates.pop("clear_provider_job_id", False):
+            item.pop("provider_job_id", None)
+        item.update(updates)
+        if index is None:
+            progress.append(item)
+        else:
+            progress[index] = item
+        completed = sum(1 for entry in progress if entry.get("status") == "completed")
+        total = max(1, int(job.get("total_scene_count") or len(job.get("scene_plan") or []) or 1))
+        percent = min(99, round(completed * 100 / total))
+        character_video_store.update_job(job_id, {"scene_progress": progress, "progress_percent": percent})
+
+
+def _character_video_reference_urls(profile, settings):
+    if not settings.get("public_base_url"):
+        raise character_video_pipeline.StoryPlanError(
+            "configure a public HTTPS base URL before sending private references to the provider")
+    urls = {}
+    for reference in profile.get("references", []):
+        if reference.get("kind") != "image":
+            continue
+        if reference.get("authorized") is not True:
+            raise character_video_pipeline.StoryPlanError("an image reference is not marked authorized")
+        if not character_video_store.reference_path(profile["id"], reference.get("id")):
+            raise character_video_pipeline.StoryPlanError(
+                f"authorized image reference is missing: {reference.get('filename', 'unknown file')}")
+        urls[reference["id"]] = _character_video_reference_url(profile["id"], reference["id"])
+    return urls
+
+
+def _enqueue_character_video_job(job_id, retry_scene_indices=None):
+    with CHARACTER_VIDEO_QUEUE_LOCK:
+        if job_id in CHARACTER_VIDEO_QUEUED_IDS:
+            return False
+        job = character_video_store.get_job(job_id)
+        if not job or job.get("status") == "canceled":
+            return False
+        updates = {"status": "queued", "error": "", "retry_scene_indices": list(retry_scene_indices or [])}
+        if job.get("status") == "plan_ready":
+            updates["plan_progress_percent"] = 100
+            updates["progress_percent"] = 0
+        character_video_store.update_job(job_id, updates)
+        CHARACTER_VIDEO_QUEUED_IDS.add(job_id)
+        CHARACTER_VIDEO_QUEUE.put(job_id)
+        return True
+
+
+def _enqueue_character_video_plan(job_id):
+    with CHARACTER_VIDEO_PLAN_QUEUE_LOCK:
+        if job_id in CHARACTER_VIDEO_PLAN_QUEUED_IDS:
+            return False
+        job = character_video_store.get_job(job_id)
+        if not job or job.get("status") == "canceled":
+            return False
+        character_video_store.update_job(job_id, {"status": "story_planning", "error": ""})
+        CHARACTER_VIDEO_PLAN_QUEUED_IDS.add(job_id)
+        CHARACTER_VIDEO_PLAN_QUEUE.put(job_id)
+        return True
+
+
+def restore_character_video_jobs():
+    restored = 0
+    for job in character_video_store.list_jobs():
+        if job.get("status") != "interrupted":
+            continue
+        total = int(job.get("total_scene_count") or 0)
+        if total and len(job.get("scene_plan") or []) == total:
+            restored += int(_enqueue_character_video_job(job["id"]))
+        else:
+            restored += int(_enqueue_character_video_plan(job["id"]))
+    if restored:
+        character_video_store.append_log(
+            f"Restored {restored} interrupted character-video planning/generation job(s) to their separate queues.")
+    return restored
+
+
+def start_character_video_planner():
+    global CHARACTER_VIDEO_PLANNER_STARTED
+    with CHARACTER_VIDEO_PLAN_QUEUE_LOCK:
+        if CHARACTER_VIDEO_PLANNER_STARTED:
+            return
+        CHARACTER_VIDEO_PLANNER_STARTED = True
+        threading.Thread(target=character_video_planner_loop, daemon=True,
+                         name="character-video-planner").start()
+
+
+def start_character_video_worker():
+    global CHARACTER_VIDEO_WORKER_STARTED
+    with CHARACTER_VIDEO_QUEUE_LOCK:
+        if CHARACTER_VIDEO_WORKER_STARTED:
+            return
+        CHARACTER_VIDEO_WORKER_STARTED = True
+        threading.Thread(target=character_video_worker_loop, daemon=True,
+                         name="character-video-worker").start()
+
+
+def character_video_planner_loop():
+    while True:
+        job_id = CHARACTER_VIDEO_PLAN_QUEUE.get()
+        try:
+            _plan_and_queue_character_video_job(job_id)
+        except Exception as exc:
+            job = character_video_store.get_job(job_id)
+            if job and job.get("status") != "canceled":
+                message = f"Character-video planning failed: {str(exc)[:700]}"
+                character_video_store.update_job(job_id, {"status": "failed", "error": message})
+                character_video_store.append_log(message, job_id=job_id)
+        finally:
+            with CHARACTER_VIDEO_PLAN_QUEUE_LOCK:
+                CHARACTER_VIDEO_PLAN_QUEUED_IDS.discard(job_id)
+            CHARACTER_VIDEO_PLAN_QUEUE.task_done()
+
+
+def _plan_and_queue_character_video_job(job_id):
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") == "canceled":
+        return
+    profile = job.get("profile_snapshot") or {}
+    if not job.get("story_plan"):
+        character_video_store.update_job(job_id, {
+            "status": "story_planning", "plan_status": "story_planning", "error": ""})
+        character_video_store.append_log(
+            f"Building the story and character bible from the saved {profile.get('niche', 'custom')} niche and instructions.",
+            job_id=job_id)
+        blueprint = character_video_pipeline.create_story_blueprint(profile)
+        current = character_video_store.get_job(job_id)
+        if not current or current.get("status") == "canceled":
+            return
+        total_scenes = int(blueprint["planned_scene_count"])
+        job = character_video_store.update_job(job_id, {
+            "status": "scene_planning", "plan_status": "blueprint_ready",
+            "story_plan": blueprint, "scene_plan": [], "next_scene_index": 1,
+            "total_scene_count": total_scenes, "plan_progress_percent": 0,
+            "progress_percent": 0, "error": ""})
+        character_video_store.append_log(
+            f"Saved the story bible; automatically planning {total_scenes} detailed scenes.",
+            job_id=job_id)
+
+    while True:
+        job = character_video_store.get_job(job_id)
+        if not job or job.get("status") == "canceled":
+            return
+        profile = job.get("profile_snapshot") or {}
+        blueprint = job.get("story_plan") or {}
+        total_scenes = int(job.get("total_scene_count") or blueprint.get("planned_scene_count") or 0)
+        start_index = int(job.get("next_scene_index") or 1)
+        if start_index > total_scenes:
+            break
+        count = min(character_video_pipeline.SCENE_BATCH_MAX, total_scenes - start_index + 1)
+        character_video_store.update_job(job_id, {
+            "status": "scene_planning", "plan_status": "scene_planning", "error": ""})
+        scenes = character_video_pipeline.plan_scene_batch(
+            profile, blueprint, start_index, count, previous_scenes=job.get("scene_plan", []))
+        current = character_video_store.get_job(job_id)
+        if not current or current.get("status") == "canceled":
+            return
+        scene_plan = list(current.get("scene_plan") or []) + scenes
+        next_scene = start_index + len(scenes)
+        complete = next_scene > total_scenes
+        progress = round(len(scene_plan) * 100 / max(1, total_scenes))
+        character_video_store.update_job(job_id, {
+            "status": "plan_ready" if complete else "scene_planning",
+            "plan_status": "plan_ready" if complete else "scene_batch_ready",
+            "scene_plan": scene_plan, "next_scene_index": next_scene,
+            "total_scene_count": total_scenes, "plan_progress_percent": progress,
+            "error": ""})
+        character_video_store.append_log(
+            f"Automatically saved scene plan {start_index}-{next_scene - 1} of {total_scenes} ({progress}%).",
+            job_id=job_id)
+
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") == "canceled":
+        return
+    try:
+        model, _capabilities = _preflight_character_video_job(job)
+    except (character_video_pipeline.StoryPlanError, character_video_providers.VideoProviderError) as exc:
+        message = f"Story and scene plan are saved, but video generation is blocked: {str(exc)[:600]}"
+        character_video_store.update_job(job_id, {"status": "failed", "error": message})
+        character_video_store.append_log(message, job_id=job_id)
+        return
+    if _enqueue_character_video_job(job_id):
+        character_video_store.append_log(
+            f"Full scene plan complete; queued all scenes for model {model['id']}.", job_id=job_id)
+
+
+def start_character_video_publish_scheduler():
+    global CHARACTER_VIDEO_PUBLISH_SCHEDULER_STARTED
+    with CHARACTER_VIDEO_PUBLISH_SCHEDULER_LOCK:
+        if CHARACTER_VIDEO_PUBLISH_SCHEDULER_STARTED:
+            return
+        CHARACTER_VIDEO_PUBLISH_SCHEDULER_STARTED = True
+        threading.Thread(target=character_video_publish_scheduler_loop, daemon=True,
+                         name="character-video-publish-scheduler").start()
+
+
+def start_character_video_auto_scheduler():
+    global CHARACTER_VIDEO_AUTO_SCHEDULER_STARTED
+    with CHARACTER_VIDEO_AUTO_SCHEDULER_LOCK:
+        if CHARACTER_VIDEO_AUTO_SCHEDULER_STARTED:
+            return
+        CHARACTER_VIDEO_AUTO_SCHEDULER_STARTED = True
+        threading.Thread(target=character_video_auto_scheduler_loop, daemon=True,
+                         name="character-video-auto-scheduler").start()
+
+
+def character_video_auto_scheduler_loop():
+    while True:
+        try:
+            _enqueue_daily_character_video_jobs()
+        except Exception as exc:
+            character_video_store.append_log(
+                f"Automatic profile scheduler error: {str(exc)[:500]}")
+        time.sleep(30)
+
+
+def _enqueue_daily_character_video_jobs(now=None):
+    now = float(now or time.time())
+    local_today = datetime.fromtimestamp(now).date()
+    day_start = datetime.combine(local_today, datetime.min.time()).timestamp()
+    day_end = day_start + 86400
+    jobs = character_video_store.list_jobs()
+    settings = character_video_store.load_provider_settings()
+    queued = 0
+    if not settings.get("openrouter_api_key") or not settings.get("selected_model_id"):
+        return queued
+    for profile in character_video_store.list_profiles():
+        if profile.get("auto_generate") is not True:
+            continue
+        made_today = sum(1 for job in jobs
+                         if job.get("profile_id") == profile.get("id")
+                         and day_start <= float(job.get("created_at") or 0) < day_end
+                         and job.get("status") != "canceled")
+        target = int(profile.get("daily_video_target") or 1)
+        for _ in range(max(0, target - made_today)):
+            try:
+                job = character_video_store.create_job(profile["id"])
+            except character_video_store.StoreError as exc:
+                character_video_store.append_log(
+                    f"Automatic generation skipped for {profile.get('name', 'profile')}: {str(exc)[:300]}")
+                break
+            jobs.append(job)
+            if _enqueue_character_video_plan(job["id"]):
+                queued += 1
+                made_today += 1
+                character_video_store.append_log(
+                    f"Automatic daily target: queued job {made_today}/{target} for {profile.get('name', 'profile')}.",
+                    job_id=job["id"])
+    return queued
+
+
+def character_video_worker_loop():
+    while True:
+        job_id = CHARACTER_VIDEO_QUEUE.get()
+        try:
+            _run_character_video_job(job_id)
+        except Exception as exc:
+            job = character_video_store.get_job(job_id)
+            if job and job.get("status") != "canceled":
+                message = f"Character-video worker failed: {str(exc)[:700]}"
+                character_video_store.update_job(job_id, {"status": "failed", "error": message})
+                character_video_store.append_log(message, job_id=job_id)
+        finally:
+            with CHARACTER_VIDEO_QUEUE_LOCK:
+                CHARACTER_VIDEO_QUEUED_IDS.discard(job_id)
+            CHARACTER_VIDEO_QUEUE.task_done()
+
+
+def _run_character_video_job(job_id):
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") == "canceled":
+        return
+    profile = job.get("profile_snapshot") or {}
+    scene_plan = job.get("scene_plan") or []
+    total = int(job.get("total_scene_count") or 0)
+    if not total or len(scene_plan) != total:
+        raise character_video_pipeline.StoryPlanError("complete the saved scene plan before generating video")
+    settings = character_video_store.load_provider_settings()
+    model, capabilities, _resolution = character_video_pipeline.discover_selected_video_model(profile, settings)
+    reference_urls = _character_video_reference_urls(profile, settings)
+    for scene in scene_plan:
+        character_video_pipeline._scene_reference_inputs(scene, reference_urls, capabilities)
+
+    output_dir = character_video_store.job_output_dir(job_id)
+    job = character_video_store.update_job(job_id, {
+        "status": "running", "error": "", "started_at": time.time(),
+        "preview_file": "", "publication": None,
+        "progress_percent": min(99, round(sum(1 for item in job.get("scene_progress", [])
+                                                if item.get("status") == "completed") * 100 / max(1, total))),
+    })
+    progress_by_scene = {item.get("index"): item for item in job.get("scene_progress", [])}
+    for scene in scene_plan:
+        progress_by_scene.setdefault(scene["index"], {"index": scene["index"], "status": "pending",
+                                                       "progress": 0, "attempt": 0})
+    job = character_video_store.update_job(job_id, {
+        "scene_progress": [progress_by_scene[scene["index"]] for scene in scene_plan]})
+    retry_only = {int(index) for index in job.get("retry_scene_indices", [])}
+    selected_scenes = [scene for scene in scene_plan if not retry_only or scene["index"] in retry_only]
+
+    def generate_one_scene(scene):
+        if _character_video_job_canceled(job_id):
+            character_video_store.append_log("Stopped scene worker after cancellation; provider jobs may still finish remotely.",
+                                             job_id=job_id)
+            return
+        index = scene["index"]
+        current_job = character_video_store.get_job(job_id) or {}
+        previous = next((item for item in current_job.get("scene_progress", [])
+                         if item.get("index") == index), progress_by_scene.get(index, {}))
+        scene_video = output_dir / f"scene_{index:04d}_provider.mp4"
+        normalized_video = output_dir / f"scene_{index:04d}_normalized.mp4"
+        final_scene = output_dir / f"scene_{index:04d}_final.mp4"
+        asset_rel = final_scene.name
+        if (index not in retry_only and previous.get("status") == "completed"
+                and (output_dir / str(previous.get("asset_file") or asset_rel)).is_file()):
+            return
+        if index in retry_only:
+            normalized_video.unlink(missing_ok=True)
+            final_scene.unlink(missing_ok=True)
+            if scene_video.is_file() and scene_video.stat().st_size:
+                try:
+                    character_video_pipeline.verify_actual_motion(
+                        scene_video, expected_duration=scene["duration_seconds"])
+                except character_video_pipeline.StoryPlanError:
+                    scene_video.unlink(missing_ok=True)
+            if not scene_video.exists():
+                terminal_provider_status = previous.get("provider_status") in {"failed", "cancelled", "expired"}
+                if previous.get("provider_job_id") and not terminal_provider_status:
+                    _character_video_scene_checkpoint(job_id, index, {
+                        "status": "queued", "progress": 0, "error": ""})
+                else:
+                    previous = {"index": index, "attempt": 0}
+                    _character_video_scene_checkpoint(job_id, index, {
+                        "status": "queued", "progress": 0, "error": "", "clear_provider_job_id": True})
+            else:
+                _character_video_scene_checkpoint(job_id, index, {
+                    "status": "queued", "progress": 0, "error": ""})
+
+        if (previous.get("status") == "submitting" and not previous.get("provider_job_id")
+                and not scene_video.is_file()):
+            message = "Worker stopped while a provider submission was in progress; provider may have accepted it. Check provider activity before retrying."
+            _character_video_scene_checkpoint(job_id, index, {
+                "status": "submit_unknown", "submission_outcome_unknown": True,
+                "progress": 0, "error": message})
+            character_video_store.append_log(f"Scene {index}: {message}", job_id=job_id)
+            return
+
+        try:
+            provider_job_id = str(previous.get("provider_job_id") or "")
+            reference_urls = _character_video_reference_urls(profile, settings)
+            if not scene_video.is_file():
+                character_video_pipeline._scene_reference_inputs(scene, reference_urls, capabilities)
+            if not provider_job_id and not scene_video.is_file():
+                _character_video_scene_checkpoint(job_id, index, {
+                    "status": "submitting", "attempt": int(previous.get("attempt", 0)) + 1,
+                    "error": ""})
+            if scene_video.is_file() and scene_video.stat().st_size:
+                motion = character_video_pipeline.verify_actual_motion(
+                    scene_video, expected_duration=scene["duration_seconds"])
+                generation = {"path": str(scene_video), "provider_job_id": provider_job_id,
+                              "provider_model": model["id"], "provider_usage_cost": previous.get("provider_usage_cost"),
+                              "motion_check": motion}
+            else:
+                generation = character_video_pipeline.generate_scene_video(
+                    profile, scene, model, capabilities, settings, reference_urls, scene_video,
+                    existing_provider_job_id=provider_job_id,
+                    checkpoint=lambda state, scene_index=index: _character_video_scene_checkpoint(
+                        job_id, scene_index, state),
+                    canceled=lambda current_job_id=job_id: _character_video_job_canceled(current_job_id))
+            _character_video_scene_checkpoint(job_id, index, {
+                "status": "normalizing", "provider_job_id": generation.get("provider_job_id"),
+                "provider_model": generation.get("provider_model"),
+                "provider_usage_cost": generation.get("provider_usage_cost"),
+                "motion_check": generation.get("motion_check"), "error": ""})
+            if _character_video_job_canceled(job_id):
+                return
+            character_video_pipeline.normalize_scene_video(
+                scene_video, normalized_video, profile["aspect_ratio"], scene["duration_seconds"])
+            _character_video_scene_checkpoint(job_id, index, {"status": "voiceover", "progress": 92})
+            audio = character_video_pipeline.add_scene_voiceover(
+                normalized_video, scene, profile, final_scene)
+            _character_video_scene_checkpoint(job_id, index, {
+                "status": "completed", "progress": 100, "asset_file": asset_rel,
+                "audio_mode": audio["audio_mode"], "error": ""})
+            character_video_store.append_log(f"Completed moving scene {index}/{total}.", job_id=job_id)
+        except character_video_pipeline.StoryPlanError as exc:
+            if _character_video_job_canceled(job_id):
+                return
+            _character_video_scene_checkpoint(job_id, index, {
+                "status": "failed", "progress": 0, "error": str(exc)[:700]})
+            character_video_store.append_log(f"Scene {index} failed: {str(exc)[:600]}", job_id=job_id)
+        except character_video_providers.SubmissionOutcomeUnknown as exc:
+            if _character_video_job_canceled(job_id):
+                return
+            message = f"Provider submission outcome is unknown; inspect provider activity before retrying: {str(exc)[:500]}"
+            _character_video_scene_checkpoint(job_id, index, {
+                "status": "submit_unknown", "progress": 0, "error": message,
+                "submission_outcome_unknown": True})
+            character_video_store.append_log(f"Scene {index}: {message}", job_id=job_id)
+        except Exception as exc:
+            if _character_video_job_canceled(job_id):
+                return
+            _character_video_scene_checkpoint(job_id, index, {
+                "status": "failed", "progress": 0, "error": str(exc)[:700]})
+            character_video_store.append_log(f"Scene {index} failed: {str(exc)[:600]}", job_id=job_id)
+
+    if selected_scenes:
+        worker_count = min(CHARACTER_VIDEO_SCENE_WORKERS, len(selected_scenes))
+        character_video_store.append_log(
+            f"Generating {len(selected_scenes)} scene(s) with up to {worker_count} concurrent scene workers.",
+            job_id=job_id)
+        with ThreadPoolExecutor(max_workers=worker_count, thread_name_prefix="character-scene") as executor:
+            futures = [executor.submit(generate_one_scene, scene) for scene in selected_scenes]
+            for future in as_completed(futures):
+                future.result()
+
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") == "canceled":
+        return
+    progress_by_scene = {item.get("index"): item for item in job.get("scene_progress", [])}
+    failures = [index for index in range(1, total + 1)
+                if progress_by_scene.get(index, {}).get("status") != "completed"]
+    if failures:
+        message = f"{len(failures)} scene(s) are not complete: {', '.join(map(str, failures[:20]))}"
+        character_video_store.update_job(job_id, {"status": "failed", "error": message,
+                                                 "retry_scene_indices": []})
+        character_video_store.append_log(message, job_id=job_id)
+        return
+    character_video_store.update_job(job_id, {"status": "assembling", "error": "",
+                                               "retry_scene_indices": [], "assembly_progress": 10})
+    scene_paths = [output_dir / progress_by_scene[index]["asset_file"]
+                   for index in range(1, total + 1)]
+    final_video = output_dir / "final.mp4"
+    character_video_pipeline.assemble_scene_videos(scene_paths, final_video)
+    job = character_video_store.update_job(job_id, {
+        "status": "preview_ready", "error": "", "progress_percent": 100,
+        "assembly_progress": 100, "preview_file": final_video.name,
+        "preview_duration_seconds": sum(int(scene["duration_seconds"]) for scene in scene_plan),
+        "audio_disclaimer": "Narration uses one selected TTS voice as a voiceover; it is not character-specific voice cloning or lip-synced.",
+    })
+    character_video_store.append_log(
+        f"Assembled review preview ({job['preview_duration_seconds']} seconds). Explicit approval is required before publishing.",
+        job_id=job_id)
+    if profile.get("auto_publish") is True:
+        if _validate_character_destination(profile):
+            character_video_store.update_job(job_id, {"status": "publishing"})
+            character_video_store.append_log(
+                "Profile explicitly allows automatic publishing; sending the completed preview to its selected destination.",
+                job_id=job_id)
+            _execute_character_video_publish(job_id)
+        else:
+            character_video_store.append_log(
+                "Automatic publishing was enabled, but the selected destination is no longer connected; preview awaits review.",
+                job_id=job_id)
+
+
+def _preflight_character_video_job(job):
+    profile = job.get("profile_snapshot") or {}
+    settings = character_video_store.load_provider_settings()
+    model, capabilities, _resolution = character_video_pipeline.discover_selected_video_model(profile, settings)
+    reference_urls = _character_video_reference_urls(profile, settings)
+    scene_plan = job.get("scene_plan") or []
+    total = int(job.get("total_scene_count") or 0)
+    if not total or len(scene_plan) != total:
+        raise character_video_pipeline.StoryPlanError("all scene plans must be completed before generation")
+    for scene in scene_plan:
+        character_video_pipeline._scene_reference_inputs(scene, reference_urls, capabilities)
+    return model, capabilities
+
+
+@app.post("/api/character-videos/jobs/{job_id}/generate")
+def start_character_video_generation(job_id: str):
+    job = character_video_store.get_job(job_id)
+    if not job:
+        return {"ok": False, "error": "character-video job not found"}
+    if job.get("status") not in {"plan_ready", "interrupted"}:
+        return {"ok": False, "error": "complete/review the scene plan first; retry failed scenes individually"}
+    try:
+        model, _capabilities = _preflight_character_video_job(job)
+    except (character_video_pipeline.StoryPlanError, character_video_providers.VideoProviderError) as exc:
+        character_video_store.append_log(f"Generation preflight blocked: {str(exc)[:600]}", job_id=job_id)
+        return {"ok": False, "error": str(exc)}
+    if not _enqueue_character_video_job(job_id):
+        return {"ok": False, "error": "job is already queued or canceled"}
+    character_video_store.append_log(f"Queued character-video job with model {model['id']}.", job_id=job_id)
+    return {"ok": True, "message": "Queued in the separate character-video worker.",
+            "job": character_video_store.get_job(job_id)}
+
+
+@app.post("/api/character-videos/jobs/{job_id}/scenes/{scene_index}/retry")
+def retry_character_video_scene(job_id: str, scene_index: int, req: CharacterVideoSceneRetryIn):
+    job = character_video_store.get_job(job_id)
+    if not job:
+        return {"ok": False, "error": "character-video job not found"}
+    if job.get("status") not in {"failed", "interrupted"}:
+        return {"ok": False, "error": "only a failed or interrupted job can retry a scene"}
+    scene_progress = next((item for item in job.get("scene_progress", [])
+                           if item.get("index") == scene_index), None)
+    if not scene_progress or scene_progress.get("status") not in {"failed", "submit_unknown"}:
+        return {"ok": False, "error": "the selected scene is not failed"}
+    if (scene_progress.get("status") == "submit_unknown"
+            and not req.confirm_unknown_submission):
+        return {"ok": False, "error": "check provider activity first, then explicitly confirm you want to retry this possibly submitted scene"}
+    try:
+        _preflight_character_video_job(job)
+    except (character_video_pipeline.StoryPlanError, character_video_providers.VideoProviderError) as exc:
+        return {"ok": False, "error": str(exc)}
+    if not _enqueue_character_video_job(job_id, [scene_index]):
+        return {"ok": False, "error": "job is already queued or canceled"}
+    character_video_store.append_log(f"Queued an isolated retry for scene {scene_index}.", job_id=job_id)
+    return {"ok": True, "message": f"Scene {scene_index} queued for a bounded retry."}
+
+
+@app.get("/api/character-videos/jobs/{job_id}/preview")
+def character_video_preview(job_id: str):
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") not in {"preview_ready", "approved", "publishing", "published", "publish_unknown"}:
+        return JSONResponse({"ok": False, "error": "approved review preview is not ready"}, status_code=404)
+    try:
+        output_dir = character_video_store.job_output_dir(job_id)
+    except character_video_store.StoreError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    path = output_dir / "final.mp4"
+    if not path.is_file():
+        return JSONResponse({"ok": False, "error": "preview file not found"}, status_code=404)
+    return FileResponse(path, media_type="video/mp4", headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/character-videos/jobs/{job_id}/approve")
+def approve_character_video_preview(job_id: str):
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") != "preview_ready":
+        return {"ok": False, "error": "only a completed review preview can be approved"}
+    job = character_video_store.update_job(job_id, {"status": "approved", "approved_at": time.time()})
+    character_video_store.append_log("User explicitly approved the final preview for publishing.", job_id=job_id)
+    return {"ok": True, "job": job, "message": "Approved. Publishing is still a separate action."}
+
+
+@app.post("/api/character-videos/jobs/{job_id}/schedule")
+def schedule_approved_character_video(job_id: str, req: CharacterVideoScheduleIn):
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") != "approved":
+        return {"ok": False, "error": "approve the review preview before scheduling it"}
+    if not _validate_character_destination(job.get("profile_snapshot") or {}):
+        return {"ok": False, "error": "select a connected destination before scheduling"}
+    try:
+        scheduled = datetime.fromisoformat(req.publish_at.replace("Z", "+00:00"))
+        if scheduled.tzinfo is None:
+            return {"ok": False, "error": "scheduled time must include a timezone"}
+        publish_at = scheduled.timestamp()
+    except (ValueError, OverflowError):
+        return {"ok": False, "error": "invalid scheduled time"}
+    if publish_at <= time.time():
+        return {"ok": False, "error": "scheduled time must be in the future"}
+    job = character_video_store.update_job(job_id, {
+        "status": "scheduled", "scheduled_publish_at": publish_at,
+        "error": "", "approved_at": job.get("approved_at") or time.time(),
+    })
+    character_video_store.append_log(
+        f"Scheduled approved video for {datetime.fromtimestamp(publish_at).isoformat()}.", job_id=job_id)
+    return {"ok": True, "job": job, "message": "Approved preview scheduled for publishing."}
+
+
+@app.post("/api/character-videos/jobs/{job_id}/unschedule")
+def unschedule_character_video(job_id: str):
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") != "scheduled":
+        return {"ok": False, "error": "job is not scheduled"}
+    job = character_video_store.update_job(job_id, {
+        "status": "approved", "scheduled_publish_at": None, "error": ""})
+    character_video_store.append_log("Removed scheduled publishing; approved preview retained.", job_id=job_id)
+    return {"ok": True, "job": job}
+
+
+def _publish_character_video(job):
+    profile = job.get("profile_snapshot") or {}
+    platform = profile.get("destination_platform", "none")
+    destination_id = profile.get("destination_id", "")
+    video_path = character_video_store.job_output_dir(job["id"]) / "final.mp4"
+    if not video_path.is_file():
+        raise RuntimeError("review video file is missing")
+    if platform == "youtube":
+        channel = get_channel(destination_id)
+        if not channel or not is_connected(channel):
+            raise RuntimeError("selected YouTube destination is no longer connected")
+        import youtube
+        video_id = youtube.upload_video(
+            str(video_path), job.get("story_plan", {}).get("title", profile.get("name", "Character video")),
+            job.get("story_plan", {}).get("synopsis", ""), [],
+            token_file=channel.get("token_file") or f"token_{channel['id']}.json",
+            privacy=channel.get("privacy", "public"), made_for_kids=channel.get("made_for_kids", False))
+        return {"platform": platform, "destination_id": destination_id, "remote_id": video_id,
+                "url": f"https://youtu.be/{video_id}"}
+    social = get_social_media_accounts()
+    account = next((item for item in social.get(platform, [])
+                    if str(item.get("id")) == str(destination_id)), None)
+    if not account:
+        raise RuntimeError("selected social destination is no longer connected")
+    caption = job.get("story_plan", {}).get("title", profile.get("name", "Character video"))
+    caption += "\n\n" + str(job.get("story_plan", {}).get("synopsis") or "")
+    if platform == "facebook":
+        import meta_posting
+        page_token = account.get("access_token") or account.get("fb_page_token")
+        if not page_token:
+            raise RuntimeError("selected Facebook Page has no saved page token")
+        result = meta_posting.post_to_facebook(str(video_path), caption, destination_id, page_token)
+        if not result:
+            raise RuntimeError("Facebook did not confirm the post")
+        return {"platform": platform, "destination_id": destination_id,
+                "remote_id": result.get("video_id"), "status": result.get("status", "published")}
+    if platform == "instagram":
+        import meta_posting
+        ig_id = account.get("ig_user_id") or account.get("id")
+        token = account.get("access_token")
+        if not ig_id or not token:
+            raise RuntimeError("selected Instagram account has no usable publishing token")
+        result = meta_posting.post_to_instagram(str(video_path), caption, ig_id, token)
+        if not result:
+            raise RuntimeError("Instagram did not confirm the post")
+        return {"platform": platform, "destination_id": destination_id,
+                "remote_id": result.get("media_id"), "status": result.get("status", "published")}
+    if platform == "tiktok":
+        import tiktok_posting
+        account = dict(account)
+        if float(account.get("expires_at", 0) or 0) < time.time():
+            config = cfg()
+            refreshed = tiktok_posting.refresh_token(
+                config.get("tiktok_client_key", ""), config.get("tiktok_client_secret", ""),
+                account.get("refresh_token", ""))
+            if not refreshed:
+                raise RuntimeError("TikTok token expired and could not be refreshed")
+            account.update(refreshed)
+            social["tiktok"] = [account if str(item.get("id")) == str(destination_id) else item
+                                for item in social.get("tiktok", [])]
+            save_social_media_accounts(social)
+        result = tiktok_posting.post_to_tiktok(
+            str(video_path), caption, account.get("access_token", ""), cfg().get("tiktok_client_key", ""))
+        if not result:
+            raise RuntimeError("TikTok did not confirm the post")
+        return {"platform": platform, "destination_id": destination_id,
+                "remote_id": result.get("publish_id"), "status": result.get("status", "unknown")}
+    raise RuntimeError("select a connected publishing destination on the profile before publishing")
+
+
+@app.post("/api/character-videos/jobs/{job_id}/publish")
+def publish_approved_character_video(job_id: str):
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") != "approved":
+        return {"ok": False, "error": "approve the review preview before publishing"}
+    if not _validate_character_destination(job.get("profile_snapshot") or {}):
+        return {"ok": False, "error": "selected publishing destination is no longer connected"}
+    character_video_store.update_job(job_id, {"status": "publishing", "error": ""})
+    character_video_store.append_log("User started publishing the approved preview.", job_id=job_id)
+    return _execute_character_video_publish(job_id)
+
+
+def _execute_character_video_publish(job_id):
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") not in {"publishing", "scheduled"}:
+        return {"ok": False, "error": "job is not approved for publication"}
+    if job.get("status") == "scheduled":
+        character_video_store.update_job(job_id, {"status": "publishing", "error": ""})
+        job = character_video_store.get_job(job_id)
+    try:
+        publication = _publish_character_video(job)
+    except Exception as exc:
+        message = ("Publishing result may be ambiguous; verify the destination before attempting another upload. "
+                   + str(exc))[:700]
+        character_video_store.update_job(job_id, {"status": "publish_unknown", "error": message})
+        character_video_store.append_log(f"Publication needs destination verification: {message}", job_id=job_id)
+        return {"ok": False, "error": message}
+    job = character_video_store.update_job(job_id, {
+        "status": "published", "publication": publication, "published_at": time.time(), "error": ""})
+    character_video_store.append_log(
+        f"Published approved video to {publication['platform']} destination {publication['destination_id']}.",
+        job_id=job_id)
+    return {"ok": True, "job": job, "publication": publication}
+
+
+def character_video_publish_scheduler_loop():
+    while True:
+        now = time.time()
+        for job in character_video_store.list_jobs():
+            if (job.get("status") == "scheduled" and job.get("approved_at")
+                    and float(job.get("scheduled_publish_at") or 0) <= now):
+                character_video_store.append_log("Scheduled publishing time reached.", job_id=job["id"])
+                _execute_character_video_publish(job["id"])
+        time.sleep(20)
+
+
+@app.post("/api/character-videos/jobs")
+def create_character_video_job(req: CharacterVideoJobIn):
+    profile = character_video_store.get_profile(req.profile_id)
+    if not profile:
+        return {"ok": False, "error": "character profile not found"}
+    if not _validate_character_destination(profile):
+        return {"ok": False, "error": "selected publishing destination is no longer connected"}
+    try:
+        job = character_video_store.create_job(req.profile_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    character_video_store.append_log(
+        f"Created draft for {profile['name']}; generation is not started until a verified backend is available.",
+        job_id=job["id"])
+    return {"ok": True, "job": job, "message": "Saved as a draft; no generation request was submitted."}
+
+
+@app.post("/api/character-videos/profiles/{profile_id}/generate")
+def generate_character_video_from_profile(profile_id: str):
+    profile = character_video_store.get_profile(profile_id)
+    if not profile:
+        return {"ok": False, "error": "character profile not found"}
+    if not _validate_character_destination(profile):
+        return {"ok": False, "error": "selected publishing destination is no longer connected"}
+    try:
+        job = character_video_store.create_job(profile_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    if not _enqueue_character_video_plan(job["id"]):
+        return {"ok": False, "error": "could not enqueue character-video planning"}
+    character_video_store.append_log(
+        f"Generate now: queued story, character bible, scene plan, and video generation for {profile['name']}.",
+        job_id=job["id"])
+    return {"ok": True, "job": character_video_store.get_job(job["id"]),
+            "message": "Queued. The worker will write the story and detailed scene plan, then check for an eligible motion-video model."}
+
+
+@app.post("/api/character-videos/jobs/{job_id}/story")
+def create_character_video_story(job_id: str):
+    job = character_video_store.get_job(job_id)
+    if not job:
+        return {"ok": False, "error": "character-video job not found"}
+    if job.get("status") in {"canceled", "done", "running", "queued"}:
+        return {"ok": False, "error": f"cannot create a story while job status is {job.get('status')}"}
+    if job.get("story_plan"):
+        return {"ok": True, "job": job, "message": "Existing story blueprint restored from its checkpoint."}
+    character_video_store.update_job(job_id, {
+        "status": "story_planning", "error": "", "plan_status": "story_planning"})
+    character_video_store.append_log("Generating a structured story and character bible using free text providers only.",
+                                     job_id=job_id)
+    try:
+        blueprint = character_video_pipeline.create_story_blueprint(job["profile_snapshot"])
+    except character_video_pipeline.StoryPlanError as exc:
+        current = character_video_store.get_job(job_id)
+        if current and current.get("status") == "canceled":
+            return {"ok": False, "error": "job was canceled; generated response was discarded"}
+        message = str(exc)[:700]
+        character_video_store.update_job(job_id, {
+            "status": "failed", "plan_status": "story_failed", "error": message})
+        character_video_store.append_log(f"Story blueprint failed: {message}", job_id=job_id)
+        return {"ok": False, "error": message}
+    current = character_video_store.get_job(job_id)
+    if current and current.get("status") == "canceled":
+        character_video_store.append_log("Discarded blueprint response after cancellation.", job_id=job_id)
+        return {"ok": False, "error": "job was canceled; generated response was discarded"}
+    total_scenes = blueprint["planned_scene_count"]
+    job = character_video_store.update_job(job_id, {
+        "status": "planning", "error": "", "plan_status": "blueprint_ready",
+        "story_plan": blueprint, "scene_plan": [], "next_scene_index": 1,
+        "total_scene_count": total_scenes, "plan_progress_percent": 0,
+        "progress_percent": 0,
+    })
+    character_video_store.append_log(
+        f"Story blueprint saved; {total_scenes} scenes are planned in resumable batches.", job_id=job_id)
+    return {"ok": True, "job": job, "message": "Story blueprint saved. Review it, then plan the next scene batch."}
+
+
+@app.post("/api/character-videos/jobs/{job_id}/scenes")
+def create_character_video_scene_batch(job_id: str, req: CharacterVideoSceneBatchIn):
+    job = character_video_store.get_job(job_id)
+    if not job:
+        return {"ok": False, "error": "character-video job not found"}
+    if job.get("status") in {"canceled", "done", "running", "queued"}:
+        return {"ok": False, "error": f"cannot plan scenes while job status is {job.get('status')}"}
+    blueprint = job.get("story_plan")
+    if not blueprint:
+        return {"ok": False, "error": "create the story blueprint first"}
+    try:
+        start_index = int(job.get("next_scene_index", 1))
+        total_scenes = int(job.get("total_scene_count") or blueprint.get("planned_scene_count") or 0)
+        if start_index > total_scenes:
+            return {"ok": True, "job": job, "message": "The complete scene plan is already saved."}
+        if not 1 <= req.batch_size <= character_video_pipeline.SCENE_BATCH_MAX:
+            return {"ok": False, "error": f"batch size must be from 1 to {character_video_pipeline.SCENE_BATCH_MAX}"}
+        character_video_store.update_job(job_id, {
+            "status": "scene_planning", "plan_status": "scene_planning", "error": ""})
+        character_video_store.append_log(
+            f"Planning scene batch beginning with scene {start_index}.", job_id=job_id)
+        scenes = character_video_pipeline.plan_scene_batch(
+            job["profile_snapshot"], blueprint, start_index, req.batch_size,
+            previous_scenes=job.get("scene_plan", []))
+    except (character_video_pipeline.StoryPlanError, TypeError, ValueError) as exc:
+        current = character_video_store.get_job(job_id)
+        if current and current.get("status") == "canceled":
+            return {"ok": False, "error": "job was canceled; generated response was discarded"}
+        message = str(exc)[:700]
+        character_video_store.update_job(job_id, {
+            "status": "failed", "plan_status": "scene_failed", "error": message})
+        character_video_store.append_log(f"Scene-plan batch failed: {message}", job_id=job_id)
+        return {"ok": False, "error": message}
+    current = character_video_store.get_job(job_id)
+    if current and current.get("status") == "canceled":
+        character_video_store.append_log("Discarded scene batch after cancellation.", job_id=job_id)
+        return {"ok": False, "error": "job was canceled; generated response was discarded"}
+    scene_plan = list(job.get("scene_plan") or []) + scenes
+    next_scene_index = start_index + len(scenes)
+    complete = next_scene_index > total_scenes
+    progress = round((len(scene_plan) / max(1, total_scenes)) * 100)
+    job = character_video_store.update_job(job_id, {
+        "status": "plan_ready" if complete else "planning",
+        "plan_status": "plan_ready" if complete else "scene_batch_ready",
+        "error": "", "scene_plan": scene_plan, "next_scene_index": next_scene_index,
+        "total_scene_count": total_scenes, "plan_progress_percent": progress,
+    })
+    character_video_store.append_log(
+        f"Saved scene plan {start_index}-{next_scene_index - 1} of {total_scenes} ({progress}%).",
+        job_id=job_id)
+    return {"ok": True, "job": job,
+            "message": "Full scene plan saved." if complete else f"Saved {len(scenes)} scenes; continue with scene {next_scene_index}."}
+
+
+@app.post("/api/character-videos/jobs/{job_id}/cancel")
+def cancel_character_video_job(job_id: str):
+    try:
+        job = character_video_store.cancel_job(job_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    if job:
+        character_video_store.append_log("Canceled draft/job.", job_id=job_id)
+    return {"ok": bool(job), "job": job, "error": "job not found" if not job else ""}
+
+
+@app.post("/api/character-videos/jobs/{job_id}/restart")
+def restart_character_video_job(job_id: str):
+    try:
+        job = character_video_store.restart_job(job_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    if job:
+        total = int(job.get("total_scene_count") or 0)
+        if total and len(job.get("scene_plan") or []) == total:
+            _enqueue_character_video_job(job_id)
+        else:
+            _enqueue_character_video_plan(job_id)
+        character_video_store.append_log("Restarted job in its independent planning or generation queue.",
+                                         job_id=job_id)
+    return {"ok": bool(job), "job": job, "error": "job not found" if not job else ""}
+
+
+@app.delete("/api/character-videos/jobs/{job_id}")
+def delete_character_video_job(job_id: str):
+    try:
+        deleted = character_video_store.delete_job(job_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    if deleted:
+        character_video_store.append_log("Deleted saved draft/job.", job_id=job_id)
+    return {"ok": deleted, "error": "job not found" if not deleted else ""}
+
+
+@app.get("/api/character-videos/logs")
+def character_video_logs():
+    return {"ok": True, "logs": character_video_store.load_logs()[-200:]}
 
 
 # ---------------------------------------------------------------------------

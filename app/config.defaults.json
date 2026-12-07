@@ -81,17 +81,15 @@
   "script_fallback": true,
   "script_models": {
     "gemini": "gemini-3.8-flash",
-    "nvidia": "meta/llama-3.1-8b-instruct",
-    "freemodel": "gpt-6-luna",
     "openai": "gpt-5-mini",
-    "anthropic": "claude-opus-5-5"
+    "anthropic": "claude-opus-5-5",
+    "freemodel": "gpt-6-luna"
   },
-  "image_provider": "stock",
+  "image_provider": "pollinations",
   "image_models": {
     "pollinations": "flux",
     "gemini": "gemini-3.1-flash-image",
-    "openai": "gpt-image-1",
-    "nvidia": "black-forest-labs/flux.1-schnell"
+    "openai": "gpt-image-1"
   },
   "render_backend": "auto",
   "remote_render_url": "",
