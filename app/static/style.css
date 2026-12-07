@@ -297,6 +297,20 @@ a:hover { text-decoration: underline; }
 .offline-alt .btn { width: 100%; margin-top: 0.3rem; }
 
 /* ---- log ---- */
+.diagnostic-buttons { display: flex; flex-wrap: wrap; gap: 0.45rem; margin: 0.8rem 0; }
+.terminal-screen {
+  background: #0e0e11; border: 1px solid var(--border); border-radius: 10px;
+  padding: 0.75rem; margin-bottom: 0.7rem;
+}
+.terminal-command {
+  color: var(--green); font-family: ui-monospace, monospace; font-size: 0.75rem;
+  margin-bottom: 0.5rem;
+}
+.terminal-screen pre {
+  font-family: ui-monospace, monospace; font-size: 0.72rem; line-height: 1.65;
+  max-height: 300px; overflow-y: auto; color: #b9b9c2;
+  white-space: pre-wrap; word-break: break-word;
+}
 .card-log pre {
   background: #0e0e11; border: none; border-radius: 0;
   padding: 0.5rem 0.6rem; font-family: ui-monospace, monospace; font-size: 0.65rem;

@@ -1792,6 +1792,43 @@ async function refreshLogs() {
   } catch (e) { /* ignore */ }
 }
 
+const diagnosticCommands = {
+  status: "check app-status",
+  errors: "check recent-errors",
+  safety: "check nudity-report",
+  storage: "check disk-space",
+  all: "check all",
+};
+
+document.querySelectorAll("[data-diagnostic]").forEach((button) => {
+  button.addEventListener("click", async () => {
+    const check = button.dataset.diagnostic;
+    document.querySelectorAll("[data-diagnostic]").forEach((item) => { item.disabled = true; });
+    $("diagnosticCommand").textContent = `$ ${diagnosticCommands[check]}`;
+    $("diagnosticOutput").textContent = "Running check...";
+    $("diagnosticMessage").textContent = "";
+    try {
+      const result = await API.get(`/api/diagnostics/${encodeURIComponent(check)}`);
+      $("diagnosticOutput").textContent = result.ok
+        ? result.output
+        : `Check unavailable: ${result.error || "unknown error"}`;
+    } catch (e) {
+      $("diagnosticOutput").textContent = "Could not reach the Studio diagnostics endpoint.";
+    } finally {
+      document.querySelectorAll("[data-diagnostic]").forEach((item) => { item.disabled = false; });
+    }
+  });
+});
+
+$("copyDiagnostic").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("diagnosticOutput").textContent);
+    $("diagnosticMessage").textContent = "Output copied.";
+  } catch (e) {
+    $("diagnosticMessage").textContent = "Copy is unavailable in this browser context.";
+  }
+});
+
 /* ============ SETTINGS PANEL BUTTONS ============ */
 $("generateBtn").onclick = async () => {
   const res = await API.post("/api/generate", { channel_id: $("runChannel").value });

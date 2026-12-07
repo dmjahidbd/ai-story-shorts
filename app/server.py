@@ -802,6 +802,7 @@ def upload_one(date_dir: Path, force_channel=None):
         save_json(UPLOADS_FILE, uploads)
         S.log(f"{day}: saved on this Mac (no YouTube upload for this channel)")
         return "offline"
+    S.log(f"{day}: nudity check started before upload")
     try:
         safety_report = content_safety.inspect_scene_images(date_dir, expected_count=meta.get("scene_count"))
     except content_safety.ContentSafetyError as exc:
@@ -832,6 +833,7 @@ def upload_one(date_dir: Path, force_channel=None):
             f"nudity in {detections}. Review or replace the flagged scene images, then retry.",
         )
         return "failed"
+    S.log(f"{day}: nudity check passed ({safety_report['image_count']} scene images); upload may proceed")
     if not is_connected(ch):
         error = f"{day}: channel '{ch['name']}' is not signed in. Reconnect this specific YouTube channel."
         S.last_upload_error = error
@@ -3122,6 +3124,60 @@ def usage():
                     "estimated_daily_limit": 6},  # per Google Cloud project (10k units / 1600 per upload)
         "last_outcome": S.last_outcome,
     }
+
+
+def _diagnostic_output(check):
+    if check == "all":
+        return "\n\n".join(_diagnostic_output(item) for item in ("status", "errors", "safety", "storage"))
+
+    with S.lock:
+        recent_logs = list(S.logs[-300:])
+        running = S.running
+        queued = len(S.queue)
+        last_outcome = S.last_outcome
+        last_upload_error = S.last_upload_error
+
+    if check == "status":
+        pending = load_pending_uploads()
+        pending_count = len(pending) if isinstance(pending, dict) else 0
+        outcome = _safe_log_text(str(last_outcome or "not run"))[:240]
+        upload_error = _safe_log_text(str(last_upload_error or "none"))[:240]
+        return "\n".join((
+            "App status",
+            f"App: {'RUNNING' if running else 'IDLE'}",
+            f"Queue: {queued}",
+            f"Last outcome: {outcome}",
+            f"Pending uploads: {pending_count}",
+            f"Last upload error: {upload_error}",
+            "Log window: recent messages from this app process (up to 300).",
+        ))
+    if check == "errors":
+        markers = ("error", "failed", "failure", "traceback", "exception", "invalid_grant")
+        matches = [line for line in recent_logs if any(marker in line.casefold() for marker in markers)][-40:]
+        output = "Recent generation/upload errors (current app session):\n"
+        return output + ("\n".join(_safe_log_text(line) for line in matches)
+                         if matches else "No recent error entries found.")
+    if check == "safety":
+        matches = [line for line in recent_logs if "nudity check" in line.casefold()][-60:]
+        output = "Nudity-check report (current app session):\n"
+        return output + ("\n".join(_safe_log_text(line) for line in matches)
+                         if matches else "No nudity checks are in the current session log. Start a generation to see new scan results.")
+
+    usage = shutil.disk_usage(ROOT)
+    free_gb = usage.free / (1024 ** 3)
+    output = "Storage check\n"
+    output += (f"Available space: {free_gb:.1f} GB\n"
+               f"Used: {usage.used / (1024 ** 3):.1f} GB of {usage.total / (1024 ** 3):.1f} GB")
+    if free_gb < 2:
+        output += "\nWarning: less than 2 GB remains available."
+    return output
+
+
+@app.get("/api/diagnostics/{check}")
+def diagnostics(check: str):
+    if check not in {"status", "errors", "safety", "storage", "all"}:
+        return {"ok": False, "error": "unknown diagnostic check"}
+    return {"ok": True, "output": _diagnostic_output(check)}
 
 
 @app.get("/api/logs")

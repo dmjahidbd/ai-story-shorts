@@ -1408,14 +1408,18 @@ def _valid_image(path):
 
 
 def _ensure_safe_scene_image(image_path, index, out_dir, final_mp4):
+    print(f"      nudity check: scanning scene {index + 1} image ...")
     result = content_safety.inspect_image(image_path)
     if result["safe"]:
+        print(f"      nudity check passed for scene {index + 1}")
         return False
-    print(f"      unsafe visual detected in scene {index + 1}; replacing with a neutral graphic")
+    labels = ", ".join(finding["label"] for finding in result["findings"])
+    print(f"      nudity check flagged scene {index + 1} ({labels}); replacing with a neutral graphic")
     placeholder_image(image_path, seed=index)
     if not content_safety.inspect_image(image_path)["safe"]:
         raise content_safety.ContentSafetyError(
             f"replacement image for scene {index + 1} did not pass the nudity check")
+    print(f"      nudity check passed for replacement in scene {index + 1}")
     for render_path in (out_dir / f"scene_{index}.mp4", out_dir / "video_noaudio.mp4", final_mp4):
         render_path.unlink(missing_ok=True)
     return True
@@ -1513,9 +1517,11 @@ def main():
     existing_metadata = load_json(out_dir / "metadata.json", {})
     if (_valid_video(final_mp4) and isinstance(existing_metadata, dict)
             and existing_metadata.get("title") and existing_metadata.get("duration_sec")):
+        print("      nudity check: verifying existing video scene images before reuse ...")
         existing_safety = content_safety.inspect_scene_images(
             out_dir, expected_count=existing_metadata.get("scene_count"))
         if existing_safety["safe"]:
+            print(f"      nudity check passed: {existing_safety['image_count']} scene images scanned")
             run_state["completed"] = True
             _save_run_state(run_state_path, run_state, "complete")
             print(f"ALREADY_DONE: {final_mp4}")
@@ -1728,10 +1734,13 @@ def main():
         render_used = run_state.get("rendered_with", "cached")
     print(f"      final render done ({render_used})")
 
+    print(f"      nudity check: final verification of {num_scenes} scene images ...")
     final_safety = content_safety.inspect_scene_images(out_dir, expected_count=num_scenes)
     if not final_safety["safe"]:
+        print(f"      nudity check failed: {final_safety['findings']}")
         raise content_safety.ContentSafetyError(
             f"final video was blocked by the nudity check: {final_safety['findings']}")
+    print(f"      nudity check passed: {final_safety['image_count']} scene images scanned")
 
     write_progress(cid, "metadata", "Writing metadata...")
     print("[6/6] writing metadata ...")

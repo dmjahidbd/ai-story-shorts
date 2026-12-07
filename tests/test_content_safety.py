@@ -1,6 +1,8 @@
+import io
 import sys
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -68,11 +70,30 @@ class ContentSafetyTests(unittest.TestCase):
             with mock.patch.object(pipeline.content_safety, "inspect_image",
                                    side_effect=[unsafe, safe]), \
                  mock.patch.object(pipeline, "placeholder_image") as placeholder:
-                replaced = pipeline._ensure_safe_scene_image(image, 0, run_dir, final_video)
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    replaced = pipeline._ensure_safe_scene_image(image, 0, run_dir, final_video)
 
         self.assertTrue(replaced)
         placeholder.assert_called_once_with(image, seed=0)
         self.assertTrue(all(not path.exists() for path in render_files))
+        self.assertIn("nudity check flagged scene 1", output.getvalue())
+        self.assertIn("nudity check passed for replacement in scene 1", output.getvalue())
+
+    def test_safe_scene_image_logs_pass(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            run_dir = Path(temp_dir)
+            image = run_dir / "img_0.png"
+            image.write_bytes(b"image")
+            with mock.patch.object(pipeline.content_safety, "inspect_image", return_value={
+                "safe": True, "findings": [],
+            }):
+                output = io.StringIO()
+                with redirect_stdout(output):
+                    replaced = pipeline._ensure_safe_scene_image(image, 0, run_dir, run_dir / "final.mp4")
+
+        self.assertFalse(replaced)
+        self.assertIn("nudity check passed for scene 1", output.getvalue())
 
     def test_upload_is_blocked_when_scene_scan_detects_nudity(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -117,6 +138,29 @@ class ContentSafetyTests(unittest.TestCase):
         self.assertIn("could not run", server.S.last_upload_error)
         self.assertFalse((root / "uploads.json").exists())
         notify.assert_called_once()
+
+    def test_upload_logs_successful_nudity_check(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            run_dir = root / "2026-12-07"
+            run_dir.mkdir()
+            (run_dir / "final.mp4").write_bytes(b"video")
+            (run_dir / "metadata.json").write_text('{"title":"Test","tags":[]}')
+            with mock.patch.object(server, "UPLOADS_FILE", root / "uploads.json"), \
+                 mock.patch.object(server, "get_channel", return_value={
+                     "id": "channel", "name": "Channel", "youtube": True,
+                 }), \
+                 mock.patch.object(server, "is_connected", return_value=False), \
+                 mock.patch.object(server.content_safety, "inspect_scene_images", return_value={
+                     "safe": True, "image_count": 2, "findings": [],
+                 }), \
+                 mock.patch.object(server.S, "log") as log:
+                result = server.upload_one(run_dir, force_channel="channel")
+
+        self.assertEqual(result, "failed")
+        log_text = " ".join(str(call.args[0]) for call in log.call_args_list)
+        self.assertIn("nudity check started before upload", log_text)
+        self.assertIn("nudity check passed (2 scene images)", log_text)
 
 
 if __name__ == "__main__":
