@@ -41,7 +41,7 @@ if ! command -v deno >/dev/null 2>&1; then
 fi
 
 # ---- 3. sanity checks ----
-./.venv/bin/python -c "import fastapi, edge_tts, PIL, googleapiclient; print('imports OK')"
+./.venv/bin/python -c "import fastapi, edge_tts, PIL, googleapiclient, nudenet; print('imports OK')"
 
 echo ""
 echo "== Setup complete =="

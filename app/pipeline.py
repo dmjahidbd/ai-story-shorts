@@ -29,6 +29,7 @@ import urllib.request
 from datetime import date
 from pathlib import Path
 from freemodel_api import DEFAULT_FREEMODEL_MODEL, chat_completion as freemodel_chat_completion
+import content_safety
 from nvidia_api import (DEFAULT_NVIDIA_IMAGE_MODEL, DEFAULT_NVIDIA_MODEL,
                         chat_completion as nvidia_chat_completion, generate_image as nvidia_generate_image)
 
@@ -1368,6 +1369,7 @@ def make_script(cfg, niche, topic, mock, custom_instruction=""):
         f"Each scene's \"image_prompt\" (always in English) "
         f"must describe a vertical 9:16 cinematic image for an AI image generator: subject, setting, "
         f"era, mood and lighting, with no text or words in it, in a consistent visual style across scenes. "
+        f"Show only fully clothed people; never depict nudity, underwear, sexualized poses, or suggestive framing. "
         f"ALSO give each scene a \"search_query\" (in English): "
         f"a short 2-4 word stock photo search query (e.g. \"sinking ship ocean\", \"data center blue\", "
         f"\"foggy forest night\") that matches the narration. Queries must be timeless and visual "
@@ -1403,6 +1405,20 @@ def _valid_image(path):
         return True
     except Exception:
         return False
+
+
+def _ensure_safe_scene_image(image_path, index, out_dir, final_mp4):
+    result = content_safety.inspect_image(image_path)
+    if result["safe"]:
+        return False
+    print(f"      unsafe visual detected in scene {index + 1}; replacing with a neutral graphic")
+    placeholder_image(image_path, seed=index)
+    if not content_safety.inspect_image(image_path)["safe"]:
+        raise content_safety.ContentSafetyError(
+            f"replacement image for scene {index + 1} did not pass the nudity check")
+    for render_path in (out_dir / f"scene_{index}.mp4", out_dir / "video_noaudio.mp4", final_mp4):
+        render_path.unlink(missing_ok=True)
+    return True
 
 
 def _valid_video(path):
@@ -1497,10 +1513,15 @@ def main():
     existing_metadata = load_json(out_dir / "metadata.json", {})
     if (_valid_video(final_mp4) and isinstance(existing_metadata, dict)
             and existing_metadata.get("title") and existing_metadata.get("duration_sec")):
-        run_state["completed"] = True
-        _save_run_state(run_state_path, run_state, "complete")
-        print(f"ALREADY_DONE: {final_mp4}")
-        return
+        existing_safety = content_safety.inspect_scene_images(
+            out_dir, expected_count=existing_metadata.get("scene_count"))
+        if existing_safety["safe"]:
+            run_state["completed"] = True
+            _save_run_state(run_state_path, run_state, "complete")
+            print(f"ALREADY_DONE: {final_mp4}")
+            return
+        print(f"      stored video has unsafe scene images; replacing them before reuse: "
+              f"{existing_safety['findings']}")
     run_state.setdefault("started_at", time.time())
     run_state["completed"] = False
     _save_run_state(run_state_path, run_state, run_state.get("stage") or "topic")
@@ -1660,6 +1681,9 @@ def main():
             image_sources[i] = src
             done_count += 1
             write_progress(cid, "images", f"Image {done_count}/{num_scenes}", total_scenes=num_scenes, done_scenes=done_count)
+    for i in range(num_scenes):
+        if _ensure_safe_scene_image(out_dir / f"img_{i}.png", i, out_dir, final_mp4):
+            image_sources[i] = "safety-placeholder"
     run_state["image_sources"] = image_sources
     _save_run_state(run_state_path, run_state, "video")
 
@@ -1704,6 +1728,11 @@ def main():
         render_used = run_state.get("rendered_with", "cached")
     print(f"      final render done ({render_used})")
 
+    final_safety = content_safety.inspect_scene_images(out_dir, expected_count=num_scenes)
+    if not final_safety["safe"]:
+        raise content_safety.ContentSafetyError(
+            f"final video was blocked by the nudity check: {final_safety['findings']}")
+
     write_progress(cid, "metadata", "Writing metadata...")
     print("[6/6] writing metadata ...")
     metadata = {
@@ -1719,9 +1748,15 @@ def main():
         "language": cfg.get("language", "en"),
         "voice": voice,
         "voice_style": voice_style,
+        "scene_count": num_scenes,
         "image_sources": image_sources,
         "rendered_with": render_used,
         "music": music_used,
+        "visual_safety_check": {
+            "scanner": "NudeNet",
+            "checked_images": final_safety["image_count"],
+            "status": "passed",
+        },
     }
     save_json(out_dir / "metadata.json", metadata)
 

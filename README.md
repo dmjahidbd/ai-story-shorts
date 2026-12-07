@@ -110,6 +110,20 @@ Or: System Settings → Battery → Schedule → "Start up or wake" daily at 08:
 description, tags). Uploaded videos are tracked in `app/uploads.json` so
 nothing is ever uploaded twice.
 
+## Visual safety checks
+
+The Shorts pipeline uses the local NudeNet detector to scan each scene image
+before rendering. Images flagged for exposed nudity are replaced with a neutral
+graphic; if the scanner is unavailable or errors, generation stops. The upload
+queue scans the scene images again and keeps a video pending if the scan fails
+or flags possible nudity. Install the dependency with `bash setup.sh` or
+`pip install -r requirements.txt` before generating or uploading.
+
+This detects nudity only and cannot guarantee full YouTube-policy compliance.
+It does not review narration, metadata, thumbnails, violence, dangerous acts,
+copyright, or other policy areas, and an automated detector can miss content.
+Manually review every video before publishing.
+
 ## Troubleshooting
 
 - **"YouTube not connected"** — redo step 4.

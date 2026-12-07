@@ -164,6 +164,11 @@ class FailureRecoveryTests(unittest.TestCase):
                      mock.patch.object(pipeline, "pick_topic", return_value=("history", "saved topic")) as pick_topic, \
                      mock.patch.object(pipeline, "make_script", return_value=script) as make_script, \
                      mock.patch.object(pipeline, "make_tts", side_effect=write_tts) as make_tts, \
+                     mock.patch.object(pipeline.content_safety, "inspect_image",
+                                       return_value={"safe": True, "findings": []}), \
+                     mock.patch.object(pipeline.content_safety, "inspect_scene_images", return_value={
+                         "safe": True, "image_count": 6, "findings": [],
+                     }), \
                      mock.patch.object(server.render_backends, "backend_order", return_value=["local"]), \
                      mock.patch.object(pipeline, "ffprobe_duration", return_value=1.0):
                     with mock.patch.object(pipeline, "scene_video",
@@ -225,6 +230,9 @@ class FailureRecoveryTests(unittest.TestCase):
                  mock.patch.object(server, "UPLOADS_FILE", root / "uploads.json"), \
                  mock.patch.object(server, "KEYS_FILE", root / "keys.json"), \
                  mock.patch.object(server, "NOTIFICATIONS_FILE", root / "notifications.json"), \
+                 mock.patch.object(server.content_safety, "inspect_scene_images", return_value={
+                     "safe": True, "image_count": 1, "findings": [],
+                 }), \
                  mock.patch.object(server, "notify_failure") as notify, \
                  mock.patch.dict(sys.modules, {"youtube": fake_youtube}):
                 result = server.upload_one(date_dir, force_channel="channel")

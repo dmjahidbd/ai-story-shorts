@@ -41,6 +41,7 @@ ROOT = Path(__file__).resolve().parent          # .../ai-story-shorts/app
 sys.path.insert(0, str(ROOT))
 from pipeline import (LANG_NAMES, VOICE_OPTIONS, VOICE_ALIASES, VOICE_STYLE_FILTERS, DEFAULT_MODELS,
                       DEFAULT_IMAGE_MODELS, FFMPEG, load_config)  # noqa: E402
+import content_safety  # noqa: E402
 import render_backends  # noqa: E402
 import notifications  # noqa: E402
 from freemodel_api import DEFAULT_FREEMODEL_MODEL, chat_completion as freemodel_chat_completion
@@ -801,6 +802,36 @@ def upload_one(date_dir: Path, force_channel=None):
         save_json(UPLOADS_FILE, uploads)
         S.log(f"{day}: saved on this Mac (no YouTube upload for this channel)")
         return "offline"
+    try:
+        safety_report = content_safety.inspect_scene_images(date_dir, expected_count=meta.get("scene_count"))
+    except content_safety.ContentSafetyError as exc:
+        detail = _safe_log_text(str(exc))[:240]
+        error = f"{day}: visual safety check could not run ({detail})"
+        S.last_upload_error = error
+        S.next_upload_retry = time.time() + 900
+        S.log(f"upload blocked: {error}; video remains pending")
+        notify_failure(
+            f"upload-safety:{day}:{cid}", "Shorts Studio: visual safety check blocked upload",
+            f"Video {day} was not uploaded because its scene images could not be verified. "
+            "Repair the nudity scanner or scene images, then retry. The video remains pending.\n\n"
+            f"Details: {detail}",
+        )
+        return "failed"
+    if not safety_report["safe"]:
+        detections = ", ".join(
+            f"{finding['image']}:{finding['label']}"
+            for finding in safety_report["findings"]
+        )
+        error = f"{day}: nudity detected in {detections}"
+        S.last_upload_error = error
+        S.next_upload_retry = time.time() + 900
+        S.log(f"upload blocked: {error}; video remains pending")
+        notify_failure(
+            f"upload-safety:{day}:{cid}", "Shorts Studio: unsafe video held from upload",
+            f"Video {day} was not uploaded because the visual safety scan detected possible "
+            f"nudity in {detections}. Review or replace the flagged scene images, then retry.",
+        )
+        return "failed"
     if not is_connected(ch):
         error = f"{day}: channel '{ch['name']}' is not signed in. Reconnect this specific YouTube channel."
         S.last_upload_error = error
