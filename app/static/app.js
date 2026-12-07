@@ -1829,6 +1829,16 @@ $("copyDiagnostic").addEventListener("click", async () => {
   }
 });
 
+(async () => {
+  try {
+    const result = await API.get("/api/diagnostics/status");
+    if (result.ok) {
+      $("diagnosticsTerminal").classList.remove("hidden");
+      $("diagnosticOutput").textContent = result.output;
+    }
+  } catch (e) { /* the endpoint may be waiting for a backend restart */ }
+})();
+
 /* ============ SETTINGS PANEL BUTTONS ============ */
 $("generateBtn").onclick = async () => {
   const res = await API.post("/api/generate", { channel_id: $("runChannel").value });
