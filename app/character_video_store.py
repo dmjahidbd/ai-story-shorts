@@ -19,6 +19,8 @@ PROFILES_FILE = ROOT / "character_video_profiles.json"
 JOBS_FILE = ROOT / "character_video_jobs.json"
 LOG_FILE = ROOT / "character_video_logs.json"
 PROVIDER_SETTINGS_FILE = ROOT / "character_video_provider_settings.json"
+COLAB_SETTINGS_FILE = ROOT / "character_video_colab.json"
+COLAB_LOG_FILE = ROOT / "character_video_colab_logs.json"
 ASSETS_DIR = ROOT / "character_video_assets"
 OUTPUT_DIR = ROOT / "output" / "character_videos"
 STORE_LOCK = threading.RLock()
@@ -41,17 +43,36 @@ VOICE_TREATMENTS = {
     "soft": "Soft",
     "deep": "Deep",
 }
+CONTENT_MODES = {
+    "cinematic_story": "Cinematic story",
+    "avatar_advice": "Avatar advice / podcast",
+}
+VISUAL_SOURCES = {
+    "uploaded_clips": "Uploaded movement clips",
+    "ai_video": "AI-generated motion clips",
+}
+MOVEMENT_TYPES = {
+    "podcast": "Podcast / talking at camera",
+    "seated": "Seated / at a table",
+    "walking": "Walking",
+    "standing": "Standing",
+    "other": "Other movement",
+}
 ASPECT_RATIOS = {"16:9", "9:16", "1:1"}
 REFERENCE_EXTENSIONS = {
     "image": {".jpg", ".jpeg", ".png", ".webp"},
     "audio": {".wav", ".mp3", ".m4a", ".ogg", ".flac"},
+    "video": {".mp4", ".mov", ".webm", ".mkv"},
 }
 MAX_REFERENCE_BYTES = 25 * 1024 * 1024
+MAX_VIDEO_REFERENCE_BYTES = 250 * 1024 * 1024
 MAX_PROFILE_REFERENCES = 20
 MAX_PROFILE_COUNT = 100
 
 PROFILE_DEFAULTS = {
     "name": "",
+    "content_mode": "cinematic_story",
+    "visual_source": "ai_video",
     "niche": "history_disasters",
     "custom_niche": "",
     "daily_video_target": 1,
@@ -68,6 +89,7 @@ PROFILE_DEFAULTS = {
     "story_instructions": "",
     "destination_platform": "none",
     "destination_id": "",
+    "use_colab_lipsync": False,
     "references": [],
     "free_only": True,
 }
@@ -145,6 +167,33 @@ def append_log(message, job_id=None):
         _write_json(LOG_FILE, logs[-1000:], private=True)
 
 
+def load_colab_logs(limit=200):
+    with STORE_LOCK:
+        logs = _read_json(COLAB_LOG_FILE, [])
+        if not isinstance(logs, list):
+            return []
+        return logs[-max(1, min(int(limit), 500)):]
+
+
+def append_colab_log(message, level="info", job_id=""):
+    clean_message = re.sub(r"[\x00-\x1f\x7f]+", " ", str(message or ""))[:600].strip()
+    clean_level = level if level in {"info", "success", "warning", "error"} else "info"
+    clean_job_id = str(job_id or "")
+    if not re.fullmatch(r"[a-f0-9]{32}", clean_job_id):
+        clean_job_id = ""
+    if not clean_message:
+        raise StoreError("Colab log message cannot be empty")
+    with STORE_LOCK:
+        logs = _read_json(COLAB_LOG_FILE, [])
+        if not isinstance(logs, list):
+            logs = []
+        entry = {"time": time.time(), "level": clean_level, "job_id": clean_job_id,
+                 "message": clean_message}
+        logs.append(entry)
+        _write_json(COLAB_LOG_FILE, logs[-500:], private=True)
+        return entry
+
+
 def load_provider_settings():
     with STORE_LOCK:
         data = _read_json(PROVIDER_SETTINGS_FILE, {})
@@ -178,6 +227,8 @@ def save_provider_settings(settings):
                 raise StoreError("public reference URL cannot resolve to a private or local address")
     clean = {
         "openrouter_api_key": str(settings.get("openrouter_api_key") or "").strip(),
+        "script_key_id": str(settings.get("script_key_id") or "").strip()[:100],
+        "video_key_id": str(settings.get("video_key_id") or "").strip()[:100],
         "allow_paid_models": settings.get("allow_paid_models") is True,
         "selected_model_id": str(settings.get("selected_model_id") or "").strip()[:200],
         "public_base_url": public_base_url,
@@ -185,6 +236,90 @@ def save_provider_settings(settings):
     with STORE_LOCK:
         _write_json(PROVIDER_SETTINGS_FILE, clean, private=True)
     return clean
+
+
+def load_colab_settings():
+    with STORE_LOCK:
+        data = _read_json(COLAB_SETTINGS_FILE, {})
+        return data if isinstance(data, dict) else {}
+
+
+def _validate_colab_studio_url(value, *, resolve_hostname=True):
+    url = str(value or "").strip().rstrip("/")
+    if not url:
+        return ""
+    if len(url) > 500:
+        raise StoreError("public Studio URL must be at most 500 characters")
+    parsed = urllib.parse.urlparse(url)
+    try:
+        port = parsed.port or 443
+    except ValueError as exc:
+        raise StoreError("public Studio URL has an invalid port") from exc
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username or parsed.password
+            or parsed.path not in {"", "/"} or parsed.query or parsed.fragment):
+        raise StoreError("public Studio URL must be an HTTPS base URL without credentials, path, or query")
+    hostname = parsed.hostname.lower().rstrip(".")
+    if hostname in {"localhost", "localhost.localdomain"} or hostname.endswith((".localhost", ".local", ".internal")):
+        raise StoreError("public Studio URL cannot point to a local hostname")
+    try:
+        address = ipaddress.ip_address(hostname)
+    except ValueError:
+        if resolve_hostname:
+            try:
+                addresses = {ipaddress.ip_address(item[4][0].split("%", 1)[0])
+                             for item in socket.getaddrinfo(hostname, port, type=socket.SOCK_STREAM)}
+            except (OSError, ValueError) as exc:
+                raise StoreError("public Studio URL hostname must resolve to a public address") from exc
+            if not addresses or any(not item.is_global for item in addresses):
+                raise StoreError("public Studio URL cannot resolve to a private or local address")
+    else:
+        if not address.is_global:
+            raise StoreError("public Studio URL cannot point to a private or local address")
+    return url
+
+
+def save_colab_settings(settings):
+    with STORE_LOCK:
+        current = _read_json(COLAB_SETTINGS_FILE, {})
+        if not isinstance(current, dict):
+            current = {}
+        public_base_url = str(settings.get("public_base_url") or "").strip().rstrip("/")
+        tokens = settings.get("job_tokens") if isinstance(settings.get("job_tokens"), dict) else {}
+        clean_tokens = {
+            str(job_id): {
+                "token_hash": str(value.get("token_hash") or ""),
+                "expires_at": float(value.get("expires_at") or 0),
+            }
+            for job_id, value in tokens.items()
+            if re.fullmatch(r"[a-f0-9]{32}", str(job_id)) and isinstance(value, dict)
+            and re.fullmatch(r"[a-f0-9]{64}", str(value.get("token_hash") or ""))
+        }
+        clean = {
+            "worker_token_hash": str(settings.get("worker_token_hash") or ""),
+            "public_base_url": _validate_colab_studio_url(
+                public_base_url, resolve_hostname=public_base_url != current.get("public_base_url", "")),
+            "job_tokens": clean_tokens,
+            "oauth_credentials": (settings.get("oauth_credentials")
+                                  if isinstance(settings.get("oauth_credentials"), dict) else {}),
+            "runtime_name": str(settings.get("runtime_name") or "")[:120],
+            "runtime_session_name": str(settings.get("runtime_session_name") or "")[:180],
+            "runtime_status": (settings.get("runtime_status")
+                               if settings.get("runtime_status") in {
+                                   "disconnected", "connecting", "starting", "running", "ready",
+                                   "processing", "idle", "stopping", "error"}
+                               else "disconnected"),
+            "runtime_error": str(settings.get("runtime_error") or "")[:500],
+            "runtime_accelerator": str(settings.get("runtime_accelerator") or "")[:40],
+            "runtime_worker_token_hash": str(settings.get("runtime_worker_token_hash") or ""),
+            "runtime_worker_token_expires_at": float(settings.get("runtime_worker_token_expires_at") or 0),
+        }
+        if clean["worker_token_hash"] and not re.fullmatch(r"[a-f0-9]{64}", clean["worker_token_hash"]):
+            raise StoreError("invalid Colab worker token hash")
+        if clean["runtime_worker_token_hash"] and not re.fullmatch(
+                r"[a-f0-9]{64}", clean["runtime_worker_token_hash"]):
+            raise StoreError("invalid temporary Colab worker token hash")
+        _write_json(COLAB_SETTINGS_FILE, clean, private=True)
+        return clean
 
 
 def _bounded_int(value, field, minimum, maximum):
@@ -211,6 +346,17 @@ def validate_profile(data, existing=None):
     visual_style = str(merged.get("visual_style") or "")
     if visual_style not in VISUAL_STYLES:
         raise StoreError("unknown visual style")
+    content_mode = str(merged.get("content_mode") or "cinematic_story")
+    if content_mode not in CONTENT_MODES:
+        raise StoreError("unknown character-video content mode")
+    use_colab_lipsync = merged.get("use_colab_lipsync") is True
+    if use_colab_lipsync and content_mode != "avatar_advice":
+        raise StoreError("free Colab lip sync is available for avatar advice profiles only")
+    visual_source = str(merged.get("visual_source") or "ai_video")
+    if visual_source not in VISUAL_SOURCES:
+        raise StoreError("unknown avatar video source")
+    if content_mode == "cinematic_story" and visual_source != "ai_video":
+        raise StoreError("cinematic stories require AI-generated motion clips")
     voice_treatment = str(merged.get("voice_treatment") or "")
     if voice_treatment not in VOICE_TREATMENTS:
         raise StoreError("unknown voice treatment")
@@ -241,6 +387,8 @@ def validate_profile(data, existing=None):
     references = list(existing.get("references") or []) if existing else []
     return {
         "name": name,
+        "content_mode": content_mode,
+        "visual_source": visual_source,
         "niche": niche,
         "custom_niche": custom_niche,
         "daily_video_target": _bounded_int(
@@ -260,6 +408,7 @@ def validate_profile(data, existing=None):
         "story_instructions": str(merged.get("story_instructions") or "").strip()[:10000],
         "destination_platform": platform,
         "destination_id": destination_id,
+        "use_colab_lipsync": use_colab_lipsync,
         "references": references,
         "free_only": True,
     }
@@ -479,7 +628,8 @@ def delete_job(job_id):
         if not isinstance(jobs, dict) or job_id not in jobs:
             return False
         if jobs[job_id].get("status") in {"running", "queued", "planning", "story_planning",
-                                            "scene_planning", "assembling", "publishing"}:
+                                            "scene_planning", "assembling", "publishing",
+                                            "lipsync_processing"}:
             raise StoreError("cancel the job before deleting it")
         if not re.fullmatch(r"[a-f0-9]{32}", str(job_id)):
             raise StoreError("invalid character-video job id")

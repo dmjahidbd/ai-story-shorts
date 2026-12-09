@@ -370,7 +370,8 @@ function renderKeyList(ul, keys) {
   ul.innerHTML = keys.length ? "" : "<li class='empty'>No keys yet.</li>";
   keys.forEach((k) => {
     const li = document.createElement("li");
-    li.innerHTML = `<span><span class="tag">${esc(providerLabel(k.provider))}</span> <strong>${esc(k.label)}</strong> <span class="mono">${esc(k.masked)}</span></span>`;
+    const purpose = ST?.key_purposes?.[k.purpose || "general"] || "General / compatible roles";
+    li.innerHTML = `<span><span class="tag">${esc(providerLabel(k.provider))}</span> <span class="tag">${esc(purpose)}</span> <strong>${esc(k.label)}</strong> <span class="mono">${esc(k.masked)}</span></span>`;
     const del = document.createElement("button");
     del.className = "key-del"; del.textContent = "✕"; del.title = "Remove key";
     del.onclick = async () => {
@@ -381,6 +382,16 @@ function renderKeyList(ul, keys) {
     ul.appendChild(li);
   });
 }
+function renderNewKeyPurposes() {
+  const provider = $("newKeyProvider")?.value;
+  const purposeSelect = $("newKeyPurpose");
+  if (!purposeSelect) return;
+  const supported = ST?.provider_purposes?.[provider] || ["general"];
+  const selected = purposeSelect.value;
+  purposeSelect.innerHTML = supported.map((purpose) =>
+    `<option value="${esc(purpose)}">${esc(ST?.key_purposes?.[purpose] || purpose)}</option>`).join("");
+  if (supported.includes(selected)) purposeSelect.value = selected;
+}
 $("addKey").onclick = async () => {
   const key = $("newKey").value.trim();
   if (!key) return;
@@ -388,7 +399,8 @@ $("addKey").onclick = async () => {
   $("keyMsg").textContent = "Testing key…";
   try {
     const res = await API.post("/api/keys", {
-      key, label: $("newKeyLabel").value.trim(), provider: $("newKeyProvider").value, test: true,
+      key, label: $("newKeyLabel").value.trim(), provider: $("newKeyProvider").value,
+      purpose: $("newKeyPurpose").value || "general", test: true,
     });
     flash($("keyMsg"), res.ok ? "✓ Key works and was added." : `✗ ${res.error || "Failed"}`, 10000);
     if (res.ok) { $("newKey").value = ""; $("newKeyLabel").value = ""; }
@@ -399,6 +411,7 @@ $("newKey").addEventListener("keydown", (e) => { if (e.key === "Enter") $("addKe
 $("newKeyProvider").onchange = () => {
   const p = ST?.providers?.[$("newKeyProvider").value];
   if (p) $("keyMsg").innerHTML = `Get a key: <a href="${esc(p.url)}" target="_blank" rel="noopener">${esc(p.url)}</a>`;
+  renderNewKeyPurposes();
 };
 
 /* ---------------- AI settings ---------------- */
@@ -428,7 +441,8 @@ function renderAi(s) {
   $("remoteToken").placeholder = s.settings.remote_render_token_set
     ? "token saved — leave empty to keep it" : "token from the server's .env";
   const scriptNames = Object.fromEntries(s.script_providers.map((p) => {
-    const n = s.keys.filter((k) => k.provider === p).length;
+    const n = s.keys.filter((k) => k.provider === p
+      && ["general", "script"].includes(k.purpose || "general")).length;
     return [p, `${providerLabel(p)} — ${n ? n + " key(s)" : (s.keyless.includes(p) ? "free, no key needed" : "no key yet")}`];
   }));
   $("scriptProvider").innerHTML = options(scriptNames, s.settings.script_provider);
@@ -3319,6 +3333,52 @@ refreshAll = async () => {
 let characterVideoData = null;
 let characterVideoBusy = false;
 let characterVideoJobSignature = "";
+let characterVideoColabSettings = null;
+
+function updateColabNotebookLink(url) {
+  const download = $("cvDownloadColabNotebook");
+  const launch = $("cvLaunchColab");
+  download?.setAttribute("aria-disabled", url ? "false" : "true");
+  launch?.setAttribute("aria-disabled", url ? "false" : "true");
+  if (!launch) return;
+  if (!url) {
+    launch.href = "#";
+    return;
+  }
+  const notebookUrl = new URL("/colab/character_video_lipsync.ipynb", url).toString();
+  const colabUrl = new URL("https://colab.research.google.com/notebook");
+  colabUrl.searchParams.set("url", notebookUrl);
+  launch.href = colabUrl.toString();
+}
+
+function updateColabRuntimeUI(data = {}) {
+  const connected = data.google_connected === true;
+  const status = data.runtime_status || "disconnected";
+  const runButton = $("cvColabRunAll");
+  const stopButton = $("cvColabStop");
+  const connectButton = $("cvColabConnectGoogle");
+  const disconnectButton = $("cvColabDisconnectGoogle");
+  if (!runButton || !stopButton || !connectButton || !disconnectButton) return;
+  const busy = ["connecting", "starting", "running", "ready", "processing", "stopping"].includes(status)
+    || (status === "error" && Boolean(data.runtime_name));
+  const statusLabels = {
+    disconnected: "GPU is stopped",
+    connecting: "Connecting to Google Colab…",
+    starting: `Starting ${data.runtime_accelerator || "GPU"} runtime / preparing worker…`,
+    running: `${data.runtime_accelerator || "Colab GPU"} worker is running`,
+    ready: `${data.runtime_accelerator || "Colab GPU"} worker is ready`,
+    processing: `${data.runtime_accelerator || "Colab GPU"} is processing a lip-sync job`,
+    idle: "Worker is idle; the Colab runtime can be started again",
+    stopping: "Stopping and releasing the Colab GPU…",
+    error: "Colab GPU worker failed — see logs below",
+  };
+  $("cvColabRuntimeStatus").textContent = `${connected ? "✓ Google connected · " : "Google not connected · "}${statusLabels[status] || status}`;
+  $("cvColabRuntimeError").textContent = data.runtime_error ? `Error: ${data.runtime_error}` : "";
+  connectButton.classList.toggle("hidden", connected);
+  disconnectButton.classList.toggle("hidden", !connected);
+  runButton.disabled = !connected || !data.public_base_url || busy;
+  stopButton.disabled = !connected || (!data.runtime_name && !busy && status !== "error");
+}
 
 function renderCharacterVideoOptions(data) {
   const visual = $("cvVisualStyle");
@@ -3381,13 +3441,15 @@ function renderCharacterVideoProfiles(data) {
     const autoSummary = profile.auto_generate
       ? `Automatic generation enabled · target ${profile.daily_video_target || 1}/day${profile.auto_publish ? " · auto-publish allowed" : " · preview approval required"}`
       : `Automatic generation paused · target ${profile.daily_video_target || 1}/day`;
+    const format = profile.content_mode === "avatar_advice" ? "Avatar advice / podcast" : "Cinematic story";
+    const source = profile.visual_source === "uploaded_clips" ? "uploaded motion" : "AI motion";
     return `<article class="cv-profile-card" data-profile-id="${esc(profile.id)}">
-      <div class="cv-profile-heading"><strong>${esc(profile.name)}</strong><span class="tag">${esc(profile.visual_style)}</span></div>
+      <div class="cv-profile-heading"><strong>${esc(profile.name)}</strong><span class="tag">${esc(format)} · ${esc(source)}</span></div>
       <p class="hint small">Niche: ${esc(niche)} · ${profile.target_runtime_minutes} min · ${profile.scene_duration_seconds}s scenes · ${esc(profile.aspect_ratio)} · ${esc(profile.language)} · ${esc(destination)}</p>
       <p class="hint small">${esc(autoSummary)}</p>
       <p class="small">${esc(profile.character_description || "No character bible yet.").slice(0, 360)}</p>
       <details class="cv-profile-references"><summary>References (${(profile.references || []).length})</summary><ul>${refs || "<li class='muted'>No references uploaded.</li>"}</ul></details>
-      <div class="cv-profile-primary-action"><button class="btn btn-primary cv-job-create" data-id="${esc(profile.id)}">▶ Generate now</button><span class="hint small">Starts story and scene planning for this profile now.</span></div>
+      <div class="cv-profile-primary-action"><button class="btn btn-primary cv-job-create" data-id="${esc(profile.id)}">▶ Generate now</button><span class="hint small">Starts ${profile.content_mode === "avatar_advice" ? "advice and scene" : "story and scene"} planning for this profile.</span></div>
       <div class="row"><button class="btn btn-small cv-profile-edit" data-id="${esc(profile.id)}">Edit / Save</button><button class="btn btn-small cv-profile-duplicate" data-id="${esc(profile.id)}">⧉ Duplicate to customize</button><button class="btn btn-small cv-profile-toggle" data-id="${esc(profile.id)}">${profile.auto_generate ? "Pause automatic generation" : "Enable automatic generation"}</button><button class="btn btn-small btn-danger cv-profile-delete" data-id="${esc(profile.id)}">Delete</button></div>
     </article>`;
   }).join("");
@@ -3428,7 +3490,8 @@ function renderCharacterVideoJobs(data) {
       !(job.status === "failed" && hasUnknownSubmission);
     const generationAction = canGenerate
       ? `<button class="btn btn-small btn-primary cv-generate" data-id="${esc(job.id)}">${job.status === "plan_ready" ? "Generate scenes" : "Resume / retry failed scenes"}</button>` : "";
-    const storyHtml = story ? `<details class="cv-story-plan"><summary>Story blueprint · ${esc(story.title)} · ${(scenePlan.length || 0)}/${totalScenes} scenes</summary>
+    const planTitle = profile.content_mode === "avatar_advice" ? "Advice-show blueprint" : "Story blueprint";
+    const storyHtml = story ? `<details class="cv-story-plan"><summary>${planTitle} · ${esc(story.title)} · ${(scenePlan.length || 0)}/${totalScenes} scenes</summary>
       <p><strong>${esc(story.genre)}</strong> · ${esc(story.logline)}</p><p>${esc(story.synopsis)}</p>
       <h4>Character bible</h4><ul>${(story.characters || []).map(character => `<li><strong>${esc(character.name)}</strong> — ${esc(character.visual_identity)}; ${esc(character.personality)}; wardrobe: ${esc(character.default_wardrobe)}; voice: ${esc(character.voice_notes)}; mannerisms: ${esc(character.mannerisms)}</li>`).join("")}</ul>
       <h4>Global continuity rules</h4><ul>${(story.continuity_rules || []).map(rule => `<li>${esc(rule)}</li>`).join("")}</ul>
@@ -3445,8 +3508,17 @@ function renderCharacterVideoJobs(data) {
         const canRetry = ["failed", "submit_unknown"].includes(scene.status);
         return `<div class="cv-scene-progress-row"><span>Scene ${scene.index}: <strong>${esc(scene.status || "pending")}</strong> · ${Number(scene.progress) || 0}%</span><span>${esc(scene.error || "")}</span>${canRetry ? `<button class="btn btn-xs cv-scene-retry" data-id="${esc(job.id)}" data-scene="${scene.index}" data-unknown="${unknown}">${unknown ? "Retry after checking provider" : "Retry scene"}</button>` : ""}</div>`;
       }).join("")}</div>` : `<p class="muted small">${hasCompletePlan ? "Scenes will appear here when the separate worker starts." : "No scene tasks have been submitted."}</p>`;
-    const previewReady = ["preview_ready", "approved", "scheduled", "publishing", "published", "publish_unknown"].includes(job.status);
+    const previewReady = ["preview_ready", "approved", "scheduled", "publishing", "published", "publish_unknown",
+      "lipsync_queued", "lipsync_processing", "lipsync_failed"].includes(job.status);
     const preview = previewReady ? `<div class="cv-preview"><video controls playsinline preload="metadata" src="/api/character-videos/jobs/${encodeURIComponent(job.id)}/preview"></video><p class="hint small">${esc(job.audio_disclaimer || "Review generated scene motion and narration before publishing.")}</p></div>` : "";
+    const lipsyncAction = profile.content_mode === "avatar_advice"
+      && ["preview_ready", "lipsync_failed"].includes(job.status) && job.lipsync_status !== "completed"
+      ? `<button class="btn btn-small cv-lipsync" data-id="${esc(job.id)}">${job.status === "lipsync_failed" ? "Retry Colab lip sync" : "Queue free Colab lip sync"}</button>` : "";
+    const lipsyncNote = job.status === "lipsync_queued"
+      ? "Waiting for a running Colab notebook to claim this video."
+      : job.status === "lipsync_processing" ? "Colab is processing this video; publishing is paused."
+        : job.status === "lipsync_failed" ? "Lip sync failed. The original preview is preserved; retry after checking the Colab activity output."
+          : "";
     const approveButton = job.status === "preview_ready"
       ? `<button class="btn btn-small btn-primary cv-approve" data-id="${esc(job.id)}">Approve preview</button>` : "";
     const publishButton = job.status === "approved" && profile.destination_platform !== "none"
@@ -3460,7 +3532,7 @@ function renderCharacterVideoJobs(data) {
       <p class="hint small">${new Date((job.created_at || 0) * 1000).toLocaleString()} · ${esc(profile.target_runtime_minutes || "—")} min target · ${esc(profile.visual_style || "—")}</p>
       ${story ? `<p class="small">Scene plan: ${scenePlan.length}/${totalScenes} · ${planPercent}%</p>` : ""}
       <div class="cv-progress"><span style="width:${Math.max(0, Math.min(100, generationPercent))}%"></span></div>
-      <p class="small">Video generation: ${generationPercent}% · ${esc(job.error || (activePlanning ? "The isolated worker is writing the story bible and scene plan from the saved profile." : job.status === "plan_ready" ? "Scene plan saved; checking for an eligible motion-video model." : "Motion generation only runs after the provider passes capability and price checks."))}</p>${generationAction}${storyHtml}${scenes}${preview}${approveButton}${publishButton}${scheduledInfo}${publication}
+      <p class="small">Video generation: ${generationPercent}% · ${esc(job.error || (activePlanning ? "The isolated worker is preparing the saved profile's content and scene plan." : job.status === "plan_ready" ? (profile.visual_source === "uploaded_clips" ? "Scene plan saved; ready to use your private avatar movement clips." : "Scene plan saved; checking for an eligible motion-video model.") : "Motion generation only runs after the selected source is available and any provider passes capability and price checks."))}</p>${generationAction}${storyHtml}${scenes}${preview}${lipsyncNote ? `<p class="hint small">${esc(lipsyncNote)}</p>` : ""}${lipsyncAction}${approveButton}${publishButton}${scheduledInfo}${publication}
       <div class="row">${actions}<button class="btn btn-small btn-danger cv-job-delete" data-id="${esc(job.id)}">Delete</button></div></article>`;
   }).join("");
   list.querySelectorAll(".cv-job-cancel").forEach(button => {
@@ -3477,6 +3549,9 @@ function renderCharacterVideoJobs(data) {
   });
   list.querySelectorAll(".cv-scene-retry").forEach(button => {
     button.onclick = () => retryCharacterVideoScene(button.dataset.id, Number(button.dataset.scene), button.dataset.unknown === "true");
+  });
+  list.querySelectorAll(".cv-lipsync").forEach(button => {
+    button.onclick = () => queueCharacterVideoLipsync(button.dataset.id, button);
   });
   list.querySelectorAll(".cv-approve").forEach(button => {
     button.onclick = () => approveCharacterVideo(button.dataset.id);
@@ -3501,6 +3576,32 @@ function renderCharacterVideoLogs(logs) {
   list.innerHTML = entries.map((entry) => `<div class="cv-log-row"><time>${new Date(entry.time * 1000).toLocaleTimeString()}</time><span>${esc(entry.message || "")}</span></div>`).join("");
 }
 
+function renderCharacterVideoKeySelect(elementId, keys, role, savedId, useLegacy = false) {
+  const select = $(elementId);
+  if (!select) return;
+  const compatible = (keys || []).filter(key => key.provider === "openrouter"
+    && ["general", role].includes(key.purpose || "general"));
+  const autoLabel = useLegacy ? "Use saved legacy video key" : "Auto-select compatible OpenRouter key";
+  const optionsHtml = [`<option value="">${autoLabel}</option>`, ...compatible.map(key => {
+    const purpose = ST?.key_purposes?.[key.purpose || "general"] || "General";
+    return `<option value="${esc(key.id)}">${esc(key.label)} · ${esc(purpose)} · ${esc(key.masked)}</option>`;
+  })].join("");
+  const current = select.value;
+  select.innerHTML = optionsHtml;
+  if (document.activeElement !== select) {
+    select.value = compatible.some(key => key.id === savedId) ? savedId : "";
+  } else if (compatible.some(key => key.id === current)) {
+    select.value = current;
+  }
+}
+
+function renderCharacterVideoKeySelectors(data) {
+  const provider = data.provider || {};
+  renderCharacterVideoKeySelect("cvScriptKeySelect", data.api_keys, "script", provider.script_key_id);
+  renderCharacterVideoKeySelect("cvVideoKeySelect", data.api_keys, "video", provider.video_key_id,
+    provider.legacy_api_key_configured === true);
+}
+
 async function refreshCharacterVideoPage() {
   if (characterVideoBusy) return;
   characterVideoBusy = true;
@@ -3512,6 +3613,7 @@ async function refreshCharacterVideoPage() {
     renderCharacterVideoProfiles(data);
     const jobSignature = JSON.stringify((data.jobs || []).map(job => [
       job.id, job.updated_at, job.status, job.progress_percent, job.next_scene_index,
+      job.lipsync_status, job.error,
       (job.scene_plan || []).length, (job.scene_progress || []).length,
     ]));
     if (jobSignature !== characterVideoJobSignature) {
@@ -3519,7 +3621,18 @@ async function refreshCharacterVideoPage() {
       renderCharacterVideoJobs(data);
     }
     const provider = data.provider || {};
-    $("cvProviderStatus").textContent = `OpenRouter key: ${provider.api_key_configured ? "configured" : "not configured"} · ${provider.free_only ? "free-only mode" : "billable models explicitly enabled"} · public reference URL: ${provider.public_base_url ? "configured" : "not configured"}`;
+    const colab = data.colab || {};
+    characterVideoColabSettings = colab;
+    if (document.activeElement !== $("cvColabStudioUrl")) {
+      $("cvColabStudioUrl").value = colab.public_base_url || "";
+    }
+    updateColabNotebookLink(colab.public_base_url);
+    updateColabRuntimeUI(colab);
+    $("cvColabTokenStatus").textContent = colab.worker_token_configured
+      ? "Worker token is saved; the secret is not returned by the server."
+      : "Create a worker token before enabling or queueing lip sync.";
+    renderCharacterVideoKeySelectors(data);
+    $("cvProviderStatus").textContent = `OpenRouter keys · script: ${provider.script_key_configured ? "configured" : "auto / unavailable"} · video: ${provider.video_key_configured ? "configured" : "not configured"} · ${provider.free_only ? "free-only mode" : "billable models explicitly enabled"} · public reference URL: ${provider.public_base_url ? "configured" : "not configured"}`;
     if (document.activeElement !== $("cvAllowPaid")) $("cvAllowPaid").checked = provider.allow_paid_models === true;
     if (document.activeElement !== $("cvPublicBaseUrl")) $("cvPublicBaseUrl").value = provider.public_base_url || "";
     $("cvModelSelect").dataset.savedModelId = provider.selected_model_id || "";
@@ -3532,15 +3645,55 @@ async function refreshCharacterVideoPage() {
   }
 }
 
+async function refreshCharacterVideoColabSettings() {
+  const data = await API.get("/api/character-videos/colab/settings");
+  if (!data.ok) throw new Error(data.error || "Could not load Colab settings");
+  characterVideoColabSettings = data;
+  if (document.activeElement !== $("cvColabStudioUrl")) {
+    $("cvColabStudioUrl").value = data.public_base_url || "";
+  }
+  updateColabNotebookLink(data.public_base_url);
+  updateColabRuntimeUI(data);
+  $("cvColabTokenStatus").textContent = data.worker_token_configured
+    ? "Worker token is saved; the secret is not returned by the server."
+    : data.google_connected
+      ? "Google is connected; the app manages a short-lived worker token automatically."
+      : "Connect Google to run lip sync in Studio, or use the manual notebook fallback.";
+}
+
+async function refreshCharacterVideoColabLogs() {
+  const data = await API.get("/api/character-videos/colab/logs");
+  if (!data.ok) throw new Error(data.error || "Could not load Colab worker logs");
+  const logs = (data.logs || []).slice(-150).reverse();
+  const output = $("cvColabWorkerLogs");
+  output.innerHTML = logs.length
+    ? logs.map((entry) => {
+      const time = new Date(Number(entry.time || 0) * 1000).toLocaleTimeString();
+      const job = entry.job_id ? ` · job ${esc(entry.job_id).slice(0, 8)}` : "";
+      return `<div class="cv-log-row"><time>${esc(time)}</time><span><strong>${esc(entry.level || "info")}${job}:</strong> ${esc(entry.message || "")}</span></div>`;
+    }).join("")
+    : "<p class='muted small'>No Colab worker activity received yet. Launch Colab and start its worker cell to see updates.</p>";
+  $("cvColabLogStatus").textContent = `Updated ${new Date().toLocaleTimeString()}`;
+  const status = await API.get("/api/character-videos/colab/runtime/status");
+  if (status.ok) {
+    const settings = characterVideoColabSettings || {};
+    updateColabRuntimeUI({ ...settings, ...status });
+    characterVideoColabSettings = { ...settings, ...status };
+  }
+}
+
 function readCharacterVideoProfileForm() {
   const [destinationPlatform, destinationId = ""] = $("cvDestination").value.split("|");
   return {
     name: $("cvProfileName").value.trim(),
+    content_mode: $("cvContentMode").value,
+    visual_source: $("cvVisualSource").value,
     niche: $("cvNiche").value,
     custom_niche: $("cvCustomNiche").value.trim(),
     daily_video_target: Number($("cvDailyTarget").value),
     auto_generate: $("cvAutoGenerate").checked,
     auto_publish: $("cvAutoPublish").checked,
+    use_colab_lipsync: $("cvUseColabLipsync").checked,
     target_runtime_minutes: Number($("cvRuntime").value),
     scene_duration_seconds: Number($("cvSceneDuration").value),
     aspect_ratio: $("cvAspectRatio").value,
@@ -3558,11 +3711,14 @@ function readCharacterVideoProfileForm() {
 function fillCharacterVideoForm(profile) {
   $("cvProfileId").value = profile.id || "";
   $("cvProfileName").value = profile.name || "";
+  $("cvContentMode").value = profile.content_mode || "cinematic_story";
+  $("cvVisualSource").value = profile.visual_source || "ai_video";
   $("cvNiche").value = profile.niche || "history_disasters";
   $("cvCustomNiche").value = profile.custom_niche || "";
   $("cvDailyTarget").value = profile.daily_video_target || 1;
   $("cvAutoGenerate").checked = profile.auto_generate === true;
   $("cvAutoPublish").checked = profile.auto_publish === true;
+  $("cvUseColabLipsync").checked = profile.use_colab_lipsync === true;
   toggleCharacterVideoCustomNiche();
   $("cvRuntime").value = profile.target_runtime_minutes || 10;
   $("cvSceneDuration").value = profile.scene_duration_seconds || 10;
@@ -3574,6 +3730,7 @@ function fillCharacterVideoForm(profile) {
   $("cvCharacterDescription").value = profile.character_description || "";
   $("cvStoryInstructions").value = profile.story_instructions || "";
   $("cvDestination").value = `${profile.destination_platform || "none"}|${profile.destination_id || ""}`;
+  toggleCharacterVideoMode();
   renderCharacterVideoReferences(profile);
 }
 
@@ -3632,9 +3789,12 @@ async function toggleCharacterVideoAutomation(profileId) {
   const profile = (characterVideoData?.profiles || []).find(item => item.id === profileId);
   if (!profile) return;
   const updated = {
-    name: profile.name, niche: profile.niche, custom_niche: profile.custom_niche || "",
+    name: profile.name, content_mode: profile.content_mode || "cinematic_story",
+    visual_source: profile.visual_source || "ai_video",
+    niche: profile.niche, custom_niche: profile.custom_niche || "",
     daily_video_target: profile.daily_video_target || 1,
     auto_generate: profile.auto_generate !== true, auto_publish: profile.auto_publish === true,
+    use_colab_lipsync: profile.use_colab_lipsync === true,
     target_runtime_minutes: profile.target_runtime_minutes,
     scene_duration_seconds: profile.scene_duration_seconds, aspect_ratio: profile.aspect_ratio,
     visual_style: profile.visual_style, language: profile.language, voice_id: profile.voice_id || "",
@@ -3657,11 +3817,42 @@ function toggleCharacterVideoCustomNiche() {
   $("cvCustomNiche")?.toggleAttribute("required", isCustom);
 }
 
+function toggleCharacterVideoMode(applyDefaults = false) {
+  const isAvatar = $("cvContentMode")?.value === "avatar_advice";
+  $("cvVisualSourceField")?.classList.toggle("hidden", !isAvatar);
+  $("cvLipsyncField")?.classList.toggle("hidden", !isAvatar);
+  if (!isAvatar) $("cvVisualSource").value = "ai_video";
+  if (isAvatar && applyDefaults) {
+    $("cvVisualSource").value = "uploaded_clips";
+    $("cvRuntime").value = 1;
+    $("cvSceneDuration").value = 10;
+    $("cvAspectRatio").value = "9:16";
+  }
+}
+
+function updateCharacterVideoReferenceFields() {
+  const isVideo = $("cvReferenceKind")?.value === "video";
+  $("cvMovementType")?.classList.toggle("hidden", !isVideo);
+  if ($("cvReferenceFile")) {
+    $("cvReferenceFile").accept = isVideo
+      ? "video/mp4,video/quicktime,video/webm,video/x-matroska"
+      : $("cvReferenceKind").value === "audio" ? "audio/*" : "image/jpeg,image/png,image/webp";
+  }
+}
+
 async function characterVideoJobAction(jobId, action) {
   const result = await API.post(`/api/character-videos/jobs/${encodeURIComponent(jobId)}/${action}`, {});
   flash($("cvProfileMessage"), result.ok
     ? `✓ Job ${action === "cancel" ? "canceled" : "restarted in its saved planning/generation queue"}`
     : `✗ ${result.error}`);
+  await refreshCharacterVideoPage();
+}
+
+async function queueCharacterVideoLipsync(jobId, button) {
+  button.disabled = true;
+  button.textContent = "Queueing…";
+  const result = await API.post(`/api/character-videos/jobs/${encodeURIComponent(jobId)}/lipsync`, {});
+  flash($("cvProfileMessage"), result.ok ? result.message : `✗ ${result.error}`);
   await refreshCharacterVideoPage();
 }
 
@@ -3774,6 +3965,8 @@ $("cvNewProfile").onclick = () => {
   $("cvProfileForm").reset();
   $("cvProfileId").value = "";
   $("cvNiche").value = "history_disasters";
+  $("cvContentMode").value = "cinematic_story";
+  $("cvVisualSource").value = "ai_video";
   $("cvCustomNiche").value = "";
   $("cvDailyTarget").value = 1;
   $("cvAutoGenerate").checked = false;
@@ -3784,12 +3977,17 @@ $("cvNewProfile").onclick = () => {
   $("cvAspectRatio").value = "16:9";
   $("cvVisualStyle").value = "realistic";
   $("cvVoiceTreatment").value = "natural";
+  toggleCharacterVideoMode();
+  updateCharacterVideoReferenceFields();
   $("cvDestination").value = "none|";
   $("cvReferenceList").innerHTML = "<p class='muted small'>Save the profile before uploading references.</p>";
   flash($("cvProfileMessage"), "New profile");
 };
 
 $("cvNiche").onchange = toggleCharacterVideoCustomNiche;
+$("cvContentMode").onchange = () => toggleCharacterVideoMode(true);
+$("cvReferenceKind").onchange = updateCharacterVideoReferenceFields;
+updateCharacterVideoReferenceFields();
 $("cvAutoPublish").onchange = () => {
   if ($("cvAutoPublish").checked && $("cvDestination").value === "none|") {
     flash($("cvProfileMessage"), "Select a connected publishing destination before enabling auto-publish.");
@@ -3798,6 +3996,184 @@ $("cvAutoPublish").onchange = () => {
 $("cvOpenModelSettings").onclick = () => {
   $("openSettings")?.click();
   setTimeout(() => $("cvProviderSettings")?.scrollIntoView({ behavior: "smooth", block: "start" }), 100);
+};
+$("cvSaveColabSettings").onclick = async () => {
+  const button = $("cvSaveColabSettings");
+  button.disabled = true;
+  const status = $("cvColabTokenStatus");
+  status.textContent = "Saving public Studio URL…";
+  try {
+    const result = await API.post("/api/character-videos/colab/settings", {
+      public_base_url: $("cvColabStudioUrl").value.trim(),
+    });
+    if (!result.ok) {
+      status.textContent = `✗ ${result.error || "Could not save Colab settings"}`;
+      return;
+    }
+    characterVideoColabSettings = result;
+    $("cvColabStudioUrl").value = result.public_base_url || "";
+    updateColabNotebookLink(result.public_base_url);
+    updateColabRuntimeUI(result);
+    status.textContent = "✓ Public Studio URL saved.";
+  } finally {
+    button.disabled = false;
+  }
+};
+$("cvColabConnectGoogle").onclick = async () => {
+  const popup = window.open("about:blank", `colab-signin-${Date.now()}`, "width=520,height=700");
+  if (!popup) {
+    $("cvColabRuntimeStatus").textContent = "Allow popups, then click Connect Google again.";
+    return;
+  }
+  let completed = false;
+  const finish = async (result) => {
+    if (completed) return;
+    completed = true;
+    window.removeEventListener("message", onMessage);
+    window.removeEventListener("storage", onStorage);
+    $("cvColabRuntimeStatus").textContent = result.ok ? result.message : `✗ ${result.message}`;
+    await refreshCharacterVideoColabSettings();
+    await refreshCharacterVideoColabLogs();
+  };
+  const onMessage = (event) => {
+    if (event.origin === window.location.origin && event.data?.type === "colab-signin") finish(event.data);
+  };
+  const onStorage = (event) => {
+    if (event.key === "colab_oauth_callback" && event.newValue) {
+      try {
+        const result = JSON.parse(event.newValue);
+        if (result.type === "colab-signin") finish({ ok: result.ok, message: result.message });
+      } catch (_) {}
+    }
+  };
+  window.addEventListener("message", onMessage);
+  window.addEventListener("storage", onStorage);
+  try {
+    const result = await API.post("/api/character-videos/colab/connect", {});
+    if (!result.ok) {
+      popup.close();
+      await finish({ ok: false, message: result.error || "Could not start Google sign-in" });
+      return;
+    }
+    popup.location.href = result.auth_url;
+    popup.focus();
+    if (result.mode === "paste") {
+      $("cvColabAuthPasteRow").classList.remove("hidden");
+      $("cvColabRuntimeStatus").textContent = "Complete Google sign-in, then paste its redirect URL below.";
+    } else {
+      $("cvColabRuntimeStatus").textContent = "Waiting for Google sign-in…";
+    }
+  } catch (error) {
+    popup.close();
+    await finish({ ok: false, message: error.message || "Could not start Google sign-in" });
+  }
+};
+$("cvColabFinishAuth").onclick = async () => {
+  const button = $("cvColabFinishAuth");
+  button.disabled = true;
+  try {
+    const result = await API.post("/api/character-videos/colab/finish-auth", {
+      code_or_url: $("cvColabAuthReturn").value.trim(),
+    });
+    if (!result.ok) throw new Error(result.error || "Google authorization failed");
+    $("cvColabAuthReturn").value = "";
+    $("cvColabAuthPasteRow").classList.add("hidden");
+    $("cvColabRuntimeStatus").textContent = result.message;
+    await refreshCharacterVideoColabSettings();
+  } catch (error) {
+    $("cvColabRuntimeStatus").textContent = `✗ ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+};
+$("cvColabRunAll").onclick = async () => {
+  const button = $("cvColabRunAll");
+  button.disabled = true;
+  try {
+    const result = await API.post("/api/character-videos/colab/run", {});
+    if (!result.ok) throw new Error(result.error || "Could not start Colab GPU worker");
+    $("cvColabRuntimeStatus").textContent = result.message;
+    await refreshCharacterVideoColabLogs();
+  } catch (error) {
+    $("cvColabRuntimeStatus").textContent = `✗ ${error.message}`;
+  } finally {
+    button.disabled = false;
+    await refreshCharacterVideoColabSettings();
+  }
+};
+$("cvColabStop").onclick = async () => {
+  if (!confirm("Stop and delete the Colab GPU runtime? Any current lip-sync job may be interrupted.")) return;
+  const button = $("cvColabStop");
+  button.disabled = true;
+  try {
+    const result = await API.post("/api/character-videos/colab/stop", {});
+    if (!result.ok) throw new Error(result.error || "Could not stop the Colab GPU");
+    $("cvColabRuntimeStatus").textContent = result.message;
+    await refreshCharacterVideoColabLogs();
+  } catch (error) {
+    $("cvColabRuntimeStatus").textContent = `✗ ${error.message}`;
+  } finally {
+    button.disabled = false;
+    await refreshCharacterVideoColabSettings();
+  }
+};
+$("cvColabDisconnectGoogle").onclick = async () => {
+  if (!confirm("Disconnect Google Colab access? Stop and release the GPU first.")) return;
+  try {
+    const result = await API.post("/api/character-videos/colab/disconnect", {});
+    if (!result.ok) throw new Error(result.error || "Could not disconnect Google");
+    await refreshCharacterVideoColabSettings();
+  } catch (error) {
+    $("cvColabRuntimeStatus").textContent = `✗ ${error.message}`;
+  }
+};
+$("cvDownloadColabNotebook").onclick = (event) => {
+  if (!characterVideoColabSettings?.public_base_url) {
+    event.preventDefault();
+    $("cvColabTokenStatus").textContent = "Save the public Studio URL before downloading the notebook.";
+  }
+};
+$("cvLaunchColab").onclick = (event) => {
+  if (!characterVideoColabSettings?.public_base_url) {
+    event.preventDefault();
+    $("cvColabTokenStatus").textContent = "Save the public Studio URL before launching Colab.";
+  }
+};
+$("cvRefreshColabLogs").onclick = async () => {
+  const button = $("cvRefreshColabLogs");
+  button.disabled = true;
+  try {
+    await refreshCharacterVideoColabLogs();
+  } catch (error) {
+    $("cvColabLogStatus").textContent = `✗ ${error.message}`;
+  } finally {
+    button.disabled = false;
+  }
+};
+$("cvCreateColabToken").onclick = async () => {
+  if (characterVideoColabSettings?.worker_token_configured
+      && !confirm("Rotate the Colab worker token? Any notebook using the old token will stop claiming new jobs.")) return;
+  const result = await API.post("/api/character-videos/colab/worker-token", {});
+  if (!result.ok) {
+    $("cvColabTokenStatus").textContent = `✗ ${result.error || "Could not create token"}`;
+    return;
+  }
+  $("cvColabWorkerToken").value = result.token;
+  characterVideoColabSettings = { ...(characterVideoColabSettings || {}), worker_token_configured: true };
+  $("cvColabTokenStatus").textContent = "Token created. Copy it once to Colab Secrets; the Studio stores only its hash.";
+};
+$("cvCopyColabToken").onclick = async () => {
+  const token = $("cvColabWorkerToken").value;
+  if (!token) {
+    $("cvColabTokenStatus").textContent = "Create a token first; it cannot be retrieved later.";
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(token);
+    $("cvColabTokenStatus").textContent = "Worker token copied. Save it once in Colab Secrets as STUDIO_WORKER_TOKEN.";
+  } catch (_) {
+    $("cvColabTokenStatus").textContent = "Clipboard access was denied; select and copy the token field manually.";
+  }
 };
 $("cvManageShorts").onclick = () => switchPage("shorts");
 $("cvManageSocial").onclick = () => switchPage("socialmedia");
@@ -3811,6 +4187,7 @@ $("cvUploadReference").onclick = async () => {
   const form = new FormData();
   form.append("kind", $("cvReferenceKind").value);
   form.append("character_name", $("cvReferenceCharacter").value.trim());
+  form.append("movement_type", $("cvMovementType").value);
   form.append("authorized", "true");
   form.append("file", file);
   const result = await API.postForm(`/api/character-videos/profiles/${encodeURIComponent(profileId)}/references`, form);
@@ -3818,6 +4195,7 @@ $("cvUploadReference").onclick = async () => {
   $("cvReferenceFile").value = "";
   $("cvReferenceCharacter").value = "";
   $("cvReferenceAuthorized").checked = false;
+  updateCharacterVideoReferenceFields();
   flash($("cvReferenceMessage"), "✓ Private authorized reference saved");
   await refreshCharacterVideoPage();
   const profile = (characterVideoData?.profiles || []).find(item => item.id === profileId);
@@ -3832,7 +4210,8 @@ $("cvSaveProvider").onclick = async () => {
     return;
   }
   const result = await API.post("/api/character-videos/provider-settings", {
-    openrouter_api_key: $("cvOpenRouterKey").value,
+    script_key_id: $("cvScriptKeySelect").value,
+    video_key_id: $("cvVideoKeySelect").value,
     selected_model_id: $("cvModelSelect").value,
     public_base_url: $("cvPublicBaseUrl").value.trim(),
     allow_paid_models: allowPaid,
@@ -3878,9 +4257,10 @@ $("cvAllowPaid").onchange = () => $("cvRefreshModels").click();
 $("cvClearApiKey").onclick = async () => {
   const result = await API.post("/api/character-videos/provider-settings", {
     clear_api_key: true, selected_model_id: $("cvModelSelect").value,
+    script_key_id: "", video_key_id: "",
     public_base_url: $("cvPublicBaseUrl").value.trim(),
     allow_paid_models: false, confirm_paid_models: false,
   });
-  flash($("cvProviderStatus"), result.ok ? "✓ Separate OpenRouter key removed; free-only mode enabled" : `✗ ${result.error}`);
+  flash($("cvProviderStatus"), result.ok ? "✓ Character-video key selections cleared; free-only mode enabled" : `✗ ${result.error}`);
   await refreshCharacterVideoPage();
 };

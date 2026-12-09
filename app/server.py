@@ -34,25 +34,28 @@ def _fix_path():
 
 _fix_path()
 
-from fastapi import FastAPI, File, Form, UploadFile
+from fastapi import FastAPI, File, Form, Header, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 ROOT = Path(__file__).resolve().parent          # .../ai-story-shorts/app
 sys.path.insert(0, str(ROOT))
-import pipeline as pipeline_module
 from pipeline import (LANG_NAMES, VOICE_OPTIONS, VOICE_ALIASES, VOICE_STYLE_FILTERS, DEFAULT_MODELS,
                       DEFAULT_IMAGE_MODELS, FFMPEG, load_config)  # noqa: E402
+import pipeline as pipeline_module  # noqa: E402
 import content_safety  # noqa: E402
 import render_backends  # noqa: E402
 import notifications  # noqa: E402
+import key_registry  # noqa: E402
 from nvidia_api import DEFAULT_NVIDIA_MODEL, chat_completion  # noqa: E402
 from freemodel_api import (DEFAULT_FREEMODEL_MODEL,
                            chat_completion as freemodel_chat_completion)  # noqa: E402
 import character_video_store  # noqa: E402
 import character_video_providers  # noqa: E402
 import character_video_pipeline  # noqa: E402
+import character_video_colab  # noqa: E402
+import colab_runtime  # noqa: E402
 
 OUT = ROOT / "output"
 CONFIG_FILE = ROOT / "config.json"
@@ -135,6 +138,7 @@ def all_keys():
     keys = load_json(KEYS_FILE, [])
     for k in keys:
         k.setdefault("provider", "gemini")
+        k.setdefault("purpose", "general")
     return keys
 
 
@@ -664,16 +668,29 @@ def run_pipeline(cid, trigger):
     S.running, S.cancelled, S.last_run = cid, False, time.time()
     folder = None
     try:
-        if not has_script_key() and not trigger.startswith("safety-repair:"):
+        if not has_script_key():
             S.log("no AI key for script writing — add a supported provider key in the panel")
             S.last_outcome = "failed: no API key"
             return
-        repair_folder = trigger[len("safety-repair:"):] if trigger.startswith("safety-repair:") else None
-        unfinished = repair_folder or (None if trigger.startswith("topic:") else find_unfinished_run_date(cid))
+        repair_folder = trigger.partition(":")[2] if trigger.startswith("safety-repair:") else ""
+        if repair_folder:
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,100}", repair_folder):
+                S.last_outcome = "failed: invalid safety-repair run"
+                return
+            repair_dir = OUT / repair_folder
+            repair_metadata = load_json(repair_dir / "metadata.json", {})
+            if (not repair_dir.is_dir() or repair_dir.parent.resolve() != OUT.resolve()
+                    or repair_metadata.get("channel_id") != cid):
+                S.last_outcome = "failed: safety-repair run was not found for this channel"
+                return
+            unfinished = repair_folder
+        else:
+            unfinished = None if trigger.startswith("topic:") else find_unfinished_run_date(cid)
         folder = unfinished or f"{datetime.now():%Y-%m-%d_%H%M}_{cid}"
         S.log(f"generation started for '{ch['name']}' ({trigger})")
         if unfinished:
-            S.log(f"resuming unfinished run {folder} before starting a new video")
+            prefix = "rebuilding safety-repaired run" if repair_folder else "resuming unfinished run"
+            S.log(f"{prefix} {folder} before starting a new video")
         env = os.environ.copy()
         env.pop("GEMINI_KEYS", None)   # pipeline reads keys.json itself
         # Build pipeline command args
@@ -883,6 +900,7 @@ def _process_due_uploads(now=None):
         if not ch or not ch.get("enabled"):
             still_pending[folder] = info
             continue
+
         S.log(f"upload time reached for '{folder}' → '{ch['name']}'")
         result = upload_one(OUT / folder, force_channel=cid)
         if result and result != "failed":
@@ -974,6 +992,10 @@ def scheduler_loop():
             S.log(f"scheduler error: {e}")
         time.sleep(20)
 
+def upload_one(date_dir: Path, force_channel=None, allow_safety_hold=False):
+    with UPLOAD_OPERATION_LOCK:
+        return _upload_one_locked(date_dir, force_channel=force_channel,
+                                  allow_safety_hold=allow_safety_hold)
 
 # ---------------------------------------------------------------- youtube
 def upload_one(date_dir: Path, force_channel=None):
@@ -1174,6 +1196,15 @@ _oauth = {}   # state -> (channel id, flow, started)
 import drive_backup
 _DRIVE_OAUTH = {}   # state -> (flow, started)
 
+# Google Colab managed-runtime OAuth and control plane.
+COLAB_API_SCOPES = ["https://www.googleapis.com/auth/colaboratory"]
+COLAB_RUNTIME_ID = "ai-story-shorts-musetalk"
+COLAB_WORKER_SCRIPT = ROOT.parent / "colab" / "musetalk_worker.py"
+_COLAB_OAUTH = {}   # state -> (flow, started, callback_uri, mode)
+_COLAB_RUNTIME_LOCK = threading.RLock()
+_COLAB_RUNTIME_THREAD = None
+_COLAB_RUNTIME_STOP = threading.Event()
+
 # Meta OAuth (Instagram + Facebook)
 import meta_posting
 _META_OAUTH = {}   # state -> (channel_id, started)
@@ -1276,7 +1307,7 @@ import hashlib  # noqa: E402
 import hmac  # noqa: E402
 import secrets  # noqa: E402
 from fastapi import Request  # noqa: E402
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse  # noqa: E402
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response  # noqa: E402
 
 AUTH_USER = os.environ.get("STUDIO_USER", "admin")
 AUTH_HASH = os.environ.get("STUDIO_PASSWORD_HASH", "")
@@ -1424,10 +1455,14 @@ async def no_stale_ui(request: Request, call_next):
 @app.middleware("http")
 async def require_login(request: Request, call_next):
     # Allow static assets, login page, and public endpoints without auth
-    if not AUTH_HASH or request.url.path in ("/login", "/favicon.ico", "/api/reset-credentials", "/oauth2callback", "/drive/oauth2callback", "/meta/oauth2callback", "/tiktok/oauth2callback"):
+    if not AUTH_HASH or request.url.path in ("/login", "/favicon.ico", "/api/reset-credentials", "/oauth2callback", "/drive/oauth2callback", "/meta/oauth2callback", "/tiktok/oauth2callback", "/colab/oauth2callback"):
         return await call_next(request)
     if (request.method == "GET" and
             request.url.path.startswith("/api/character-videos/public-reference/")):
+        return await call_next(request)
+    if request.method == "GET" and request.url.path == "/colab/character_video_lipsync.ipynb":
+        return await call_next(request)
+    if request.url.path.startswith("/api/character-videos/colab/worker/"):
         return await call_next(request)
     # Allow static files (JS, CSS, images, fonts, etc.) so the dashboard can load
     if any(request.url.path.endswith(ext) for ext in (".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff", ".woff2", ".ttf", ".eot")):
@@ -1690,9 +1725,11 @@ def status():
         "render_available": render_backends.available_backends(
             c, FFMPEG, [k["key"] for k in keys_for("rendi")]),
         "local_ffmpeg": {"path": FFMPEG, "captions": render_backends.ffmpeg_has_ass(FFMPEG)},
-        "keys": [{"id": k["id"], "label": k["label"], "provider": k["provider"],
-                  "masked": mask(k["key"])} for k in all_keys()],
+        "keys": [key_registry.public_key_view(k) for k in all_keys()],
         "providers": PROVIDERS,
+        "key_purposes": key_registry.KEY_PURPOSES,
+        "provider_purposes": {provider: key_registry.compatible_purposes(provider)
+                              for provider in PROVIDERS},
         "script_providers": SCRIPT_PROVIDERS,
         "image_providers": IMAGE_PROVIDERS,
         "languages": LANG_NAMES,
@@ -1761,6 +1798,7 @@ class KeyIn(BaseModel):
     key: str
     label: str = ""
     provider: str = "gemini"
+    purpose: str = "general"
     test: bool = True
 
 
@@ -1843,6 +1881,12 @@ def add_key(k: KeyIn):
         return {"ok": False, "error": "empty key"}
     if k.provider not in PROVIDERS:
         return {"ok": False, "error": "unknown provider"}
+    purpose = str(k.purpose or "general").strip()
+    if purpose not in key_registry.KEY_PURPOSES or not key_registry.purpose_supported(k.provider, purpose):
+        return {"ok": False, "error": f"{PROVIDERS[k.provider]['label']} cannot be assigned to that purpose"}
+    label = k.label.strip()
+    if len(label) > 100:
+        return {"ok": False, "error": "key label must be at most 100 characters"}
     keys = load_json(KEYS_FILE, [])
     if any(x["key"] == key for x in keys):
         return {"ok": False, "error": "key already added"}
@@ -1852,7 +1896,7 @@ def add_key(k: KeyIn):
             return {"ok": False, "error": f"key test failed: {err}"}
     n = sum(1 for x in keys if x.get("provider", "gemini") == k.provider) + 1
     keys.append({"id": uuid.uuid4().hex[:8], "provider": k.provider,
-                 "label": k.label.strip() or f"{k.provider} key {n}", "key": key})
+                 "label": label or f"{k.provider} key {n}", "purpose": purpose, "key": key})
     save_json(KEYS_FILE, keys)
     S.log(f"{PROVIDERS[k.provider]['label']} key added ({n} for this provider)")
     return {"ok": True}
@@ -1860,8 +1904,17 @@ def add_key(k: KeyIn):
 
 @app.delete("/api/keys/{key_id}")
 def del_key(key_id: str):
-    keys = [k for k in load_json(KEYS_FILE, []) if k["id"] != key_id]
+    keys = [k for k in load_json(KEYS_FILE, []) if k.get("id") != key_id]
     save_json(KEYS_FILE, keys)
+    provider_settings = character_video_store.load_provider_settings()
+    changed = False
+    for role in ("script", "video"):
+        field = f"{role}_key_id"
+        if provider_settings.get(field) == key_id:
+            provider_settings[field] = ""
+            changed = True
+    if changed:
+        character_video_store.save_provider_settings(provider_settings)
     return {"ok": True}
 
 
@@ -3081,10 +3134,1223 @@ def batch_worker_loop():
 S.batch_job_id = None
 
 
+class ChannelSettings(BaseModel):
+    name: str = ""
+    enabled: bool = True
+    niche: str = "mixed"
+    custom_niche: str = ""
+    language: str = "en"
+    voice: str = ""
+    voice_style: str = "original"
+    interval_minutes: int = 1440
+    privacy: str = "public"
+    made_for_kids: bool = False
+    script_provider: str = ""
+    image_provider: str = ""
+    length: str = "long"
+    daily_video_count: int = 1
+    clip_duration: int = 60
+    clip_uploads_per_day: int = 5
+    clip_sources: list[dict] = []
+    watermark_text: str = ""
+    thumbnail_file: str = ""
+    intro_file: str = ""
+    outro_file: str = ""
+    fb_page_id: str = ""
+    post_to_facebook: bool = False
+
+
+@app.get("/api/channels")
+def get_channels():
+    nr = next_runs()
+    return {"channels": [channel_view(ch, nr) for ch in load_channels()]}
+
+
+@app.post("/api/channels")
+def add_channel(c: ChannelIn, request: Request):
+    if c.youtube and not CLIENT_SECRET.exists():
+        return {"ok": False, "error": "upload client_secret.json first (Setup → YouTube)"}
+    chs = load_channels()
+    cid = uuid.uuid4().hex[:6]
+    if c.is_clipping:
+        ch_type = "clipping"
+    elif c.is_long_video:
+        ch_type = "long_video"
+    else:
+        ch_type = "shorts"
+    base = dict(CHANNEL_DEFAULTS, **{k: v for k, v in (chs[0] if chs else {}).items()
+                                     if k in ("language", "niche", "interval_minutes")})
+    chs.append(dict(base, id=cid, name=c.name.strip() or f"Channel {len(chs) + 1}",
+                    youtube=c.youtube, token_file=f"token_{cid}.json" if c.youtube else None,
+                    type=ch_type))
+    save_channels(chs)
+    if c.youtube:
+        S.log(f"adding channel '{c.name}' ({ch_type}) — finish the Google sign-in in your browser")
+        return dict(start_oauth(cid, request), id=cid)
+    S.log(f"added local channel '{c.name}' ({ch_type}) (videos stay on this computer)")
+    return {"ok": True, "id": cid}
+
+
+@app.post("/api/channels/{cid}")
+def update_channel(cid: str, s: ChannelSettings):
+    chs = load_channels()
+    ch = next((c for c in chs if c["id"] == cid), None)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    updates = s.model_dump(exclude_unset=True)
+    length = updates.get("length", ch.get("length", "long"))
+    daily_count = updates.get("daily_video_count", ch.get("daily_video_count", 1))
+    if length not in LENGTH_OPTIONS:
+        return {"ok": False, "error": "unknown video length"}
+    if daily_count < 1:
+        return {"ok": False, "error": "daily video count must be at least 1"}
+    if daily_count > 20:
+        return {"ok": False, "error": "daily video count must be at most 20"}
+    if updates.get("voice") and updates["voice"] not in VOICE_OPTIONS and updates["voice"] not in VOICE_ALIASES:
+        return {"ok": False, "error": "unknown text-to-speech voice"}
+    if updates.get("voice_style", ch.get("voice_style", "original")) not in VOICE_STYLE_FILTERS:
+        return {"ok": False, "error": "unknown voice audio style"}
+    clip_duration = updates.get("clip_duration", ch.get("clip_duration", 60))
+    if clip_duration < 5 or clip_duration > 600:
+        return {"ok": False, "error": "clip length must be between 5 and 600 seconds"}
+    if "clip_uploads_per_day" in updates:
+        if updates["clip_uploads_per_day"] < 1 or updates["clip_uploads_per_day"] > 100:
+            return {"ok": False, "error": "clipping upload quota must be between 1 and 100 per day"}
+    if "clip_sources" in updates:
+        normalized_sources = normalize_clip_sources(updates["clip_sources"])
+        old_source_keys = {source.get("id"): source.get("queued_key", "")
+                           for source in normalize_clip_sources(ch.get("clip_sources", []))}
+        for source in normalized_sources:
+            if not source.get("queued_key"):
+                source["queued_key"] = old_source_keys.get(source["id"], "")
+        updates["clip_sources"] = normalized_sources
+    was_enabled = ch.get("enabled", True)
+    ch.update(updates)
+    ch["name"] = ch["name"].strip() or "Channel"
+    save_channels(chs)
+    if ch.get("enabled") and not was_enabled:
+        set_next_run(cid, _calc_next_run_time(ch))
+    S.log(f"channel '{ch['name']}' saved ({ch.get('type', 'shorts')}), "
+          f"{ch.get('daily_video_count', 1)} video(s)/day, {'on' if ch.get('enabled') else 'paused'}")
+    return {"ok": True}
+
+
+@app.post("/api/channels/{cid}/connect")
+def connect_channel(cid: str, request: Request):
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    # Allow connecting even without global secret if channel has its own
+    secret_file = ch.get("client_secret_file")
+    if not CLIENT_SECRET.exists() and not (secret_file and (ROOT / secret_file).exists()):
+        return {"ok": False, "error": "upload client_secret.json first (Setup → YouTube or in channel settings)"}
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            c["youtube"] = True
+            c["token_file"] = c.get("token_file") or f"token_{cid}.json"
+    save_channels(chs)
+    S.log(f"YouTube sign-in started for '{ch['name']}' — finish it in the new browser tab")
+    return start_oauth(cid, request, secret_file=secret_file)
+
+
+class OAuthIn(BaseModel):
+    url: str
+
+
+@app.post("/api/channels/{cid}/oauth")
+def oauth_paste(cid: str, o: OAuthIn):
+    return finish_oauth(o.url, cid)
+
+
+class ClientSecretIn(BaseModel):
+    content: str
+
+
+class FbPageIn(BaseModel):
+    fb_page_id: str
+
+
+@app.post("/api/channels/{cid}/fb-page")
+def set_channel_fb_page(cid: str, req: FbPageIn):
+    """Set which Facebook Page this channel posts to."""
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "Channel not found"}
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            c["fb_page_id"] = req.fb_page_id
+            c["post_to_facebook"] = bool(req.fb_page_id)
+            break
+    save_channels(chs)
+    S.log(f"Facebook Page selection saved for channel '{ch.get('name', cid)}': {req.fb_page_id or 'cleared'}")
+    return {"ok": True, "fb_page_id": req.fb_page_id, "post_to_facebook": bool(req.fb_page_id)}
+
+
+@app.post("/api/channels/{cid}/client-secret")
+def upload_channel_client_secret(cid: str, s: ClientSecretIn):
+    """Upload a per-channel Google OAuth client_secret.json file."""
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    try:
+        data = json.loads(s.content)
+    except json.JSONDecodeError:
+        return {"ok": False, "error": "that file isn't valid JSON"}
+    if "installed" not in data and "web" not in data:
+        return {"ok": False, "error": "that doesn't look like a Google OAuth client_secret.json"}
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            secret_name = f"client_secret_{cid}.json"
+            c["client_secret_file"] = secret_name
+            (ROOT / secret_name).write_text(s.content)
+            os.chmod(ROOT / secret_name, 0o600)
+            break
+    save_channels(chs)
+    S.log(f"client_secret.json uploaded for channel '{ch['name']}'")
+    return {"ok": True}
+
+
+@app.delete("/api/channels/{cid}/client-secret")
+def delete_channel_client_secret(cid: str):
+    """Remove the per-channel client_secret.json file."""
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    secret_file = ch.get("client_secret_file")
+    if secret_file and (ROOT / secret_file).exists():
+        (ROOT / secret_file).unlink()
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            c.pop("client_secret_file", None)
+            break
+    save_channels(chs)
+    S.log(f"client_secret.json removed for channel '{ch['name']}'")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- video editing uploads
+ASSETS_DIR = ROOT / "assets"
+
+
+class VideoEditIn(BaseModel):
+    watermark_text: str = ""
+
+
+@app.post("/api/channels/{cid}/video-edit")
+def update_video_edit(cid: str, e: VideoEditIn):
+    """Update watermark text for a channel."""
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            c["watermark_text"] = e.watermark_text
+    save_channels(chs)
+    return {"ok": True}
+
+
+@app.post("/api/channels/{cid}/upload-asset")
+async def upload_channel_asset(cid: str, request: Request):
+    """Upload a thumbnail, intro clip, or outro clip for a channel."""
+    from fastapi import UploadFile
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    form = await request.form()
+    asset_type = form.get("type", "")
+    file: UploadFile = form.get("file")
+    if not file or not asset_type:
+        return {"ok": False, "error": "missing file or type"}
+    ASSETS_DIR.mkdir(parents=True, exist_ok=True)
+    ext = Path(file.filename).suffix or ".png"
+    if asset_type == "thumbnail":
+        filename = f"thumbnail_{cid}{ext}"
+    elif asset_type in ("intro", "outro"):
+        ext = ".mp4"
+        filename = f"{asset_type}_{cid}.mp4"
+    else:
+        return {"ok": False, "error": "invalid asset type"}
+    filepath = ASSETS_DIR / filename
+    content = await file.read()
+    filepath.write_bytes(content)
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            key = f"{asset_type}_file"
+            c[key] = filename
+    save_channels(chs)
+    return {"ok": True, "filename": filename}
+
+
+@app.delete("/api/channels/{cid}/asset/{asset_type}")
+def delete_channel_asset(cid: str, asset_type: str):
+    """Remove a thumbnail, intro, or outro asset from a channel."""
+    if asset_type not in ("thumbnail", "intro", "outro"):
+        return {"ok": False, "error": "invalid asset type"}
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            key = f"{asset_type}_file"
+            filename = c.pop(key, "")
+            if filename and (ASSETS_DIR / filename).exists():
+                (ASSETS_DIR / filename).unlink()
+    save_channels(chs)
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Google Drive OAuth
+
+@app.post("/api/drive/connect")
+def drive_connect(request: Request):
+    """Start Google Drive OAuth flow. Returns auth_url for the user to open."""
+    from google_auth_oauthlib.flow import Flow
+    host = (request.headers.get("host") or "").split(":")[0]
+    local = host in ("localhost", "127.0.0.1")
+    if local:
+        redirect = f"http://{host}:{request.url.port or 80}/drive/oauth2callback"
+    elif CLIENT_SECRET_WEB.exists():
+        redirect = f"https://{host}/drive/oauth2callback"
+    else:
+        redirect = PASTE_REDIRECT
+    flow = Flow.from_client_secrets_file(
+        str(CLIENT_SECRET_WEB if CLIENT_SECRET_WEB.exists() else CLIENT_SECRET),
+        scopes=drive_backup.DRIVE_SCOPES, redirect_uri=redirect,
+        autogenerate_code_verifier=True)
+    url, state = flow.authorization_url(access_type="offline", prompt="consent")
+    now = time.time()
+    for k in [k for k, v in _DRIVE_OAUTH.items() if now - v[1] > 1800]:
+        _DRIVE_OAUTH.pop(k, None)
+    _DRIVE_OAUTH[state] = (flow, now)
+    return {"ok": True, "auth_url": url, "mode": "auto" if local or CLIENT_SECRET_WEB.exists() else "paste",
+            "callback": f"https://{host}/drive/oauth2callback"}
+
+
+@app.get("/drive/oauth2callback")
+def drive_oauth_callback(request: Request):
+    """Handle Google Drive OAuth callback."""
+    from urllib.parse import urlparse, parse_qs
+    text = str(request.url)
+    is_url = "://" in text or text.startswith("localhost")
+    q = parse_qs(urlparse(text).query) if is_url else {}
+    if q.get("error"):
+        msg = f"✗ Google said: {q['error'][0]}"
+    else:
+        code = (q.get("code") or [""])[0]
+        state = (q.get("state") or [None])[0]
+        entry = _DRIVE_OAUTH.get(state) if state else None
+        if not entry:
+            msg = "✗ Sign-in expired — click Connect Drive again"
+        elif not code:
+            msg = "✗ No code found"
+        else:
+            try:
+                flow, _ = entry
+                if is_url:
+                    flow.fetch_token(authorization_response=text)
+                else:
+                    flow.fetch_token(code=code)
+                drive_backup.DRIVE_TOKEN_FILE.write_text(flow.credentials.to_json())
+                os.chmod(str(drive_backup.DRIVE_TOKEN_FILE), 0o600)
+                for k in list(_DRIVE_OAUTH.keys()):
+                    _DRIVE_OAUTH.pop(k, None)
+                S.log("Google Drive connected for video backup")
+                msg = "✓ Google Drive connected"
+            except Exception as e:
+                msg = f"✗ Google rejected the code: {str(e)[:200]}"
+    payload = json.dumps({"type": "drive-signin", "ok": msg.startswith("✓"), "message": msg})
+    return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Drive Sign In</title></head><body style="font-family:system-ui;padding:40px;text-align:center">
+<h2>{msg}</h2>
+<p id="status">Please wait…</p>
+<script>
+(function(){{
+  var payload = {payload};
+  var statusEl = document.getElementById('status');
+  if (window.opener && !window.opener.closed) {{
+    try {{ window.opener.postMessage(payload, '*'); }} catch(e) {{}}
+  }}
+  try {{ localStorage.setItem('drive_oauth_callback', JSON.stringify(payload));
+    setTimeout(function() {{ localStorage.removeItem('drive_oauth_callback'); }}, 5000); }} catch(e) {{}}
+  statusEl.textContent = '✓ You can close this window now.';
+  setTimeout(function() {{ window.close(); }}, 2000);
+}})();
+</script></body></html>""")
+
+
+@app.post("/api/drive/disconnect")
+def drive_disconnect():
+    """Remove Google Drive OAuth token."""
+    if drive_backup.DRIVE_TOKEN_FILE.exists():
+        drive_backup.DRIVE_TOKEN_FILE.unlink()
+    S.log("Google Drive disconnected")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Meta OAuth (Instagram + Facebook)
+
+@app.post("/api/channels/{cid}/meta/connect")
+def meta_connect(cid: str, request: Request):
+    """Start Meta OAuth flow. Returns auth_url for the user to open."""
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    app_id, app_secret = meta_posting._get_meta_credentials()
+    if not app_id or not app_secret:
+        return {"ok": False, "error": "Meta App ID/Secret not configured in Settings"}
+    host = (request.headers.get("host") or "").split(":")[0]
+    local = host in ("localhost", "127.0.0.1")
+    if local:
+        redirect = f"http://{host}:{request.url.port or 80}/meta/oauth2callback"
+    else:
+        redirect = f"https://{host}/meta/oauth2callback"
+    auth_url = f"https://www.facebook.com/v18.0/dialog/oauth?client_id={app_id}&redirect_uri={redirect}&scope={','.join(meta_posting.SCOPES)}&response_type=code&state={time.time()}"
+    now = time.time()
+    for k in [k for k, v in _META_OAUTH.items() if now - v[1] > 1800]:
+        _META_OAUTH.pop(k, None)
+    state_key = str(now)
+    _META_OAUTH[state_key] = (cid, now)
+    return {"ok": True, "auth_url": auth_url, "state": state_key,
+            "callback": f"https://{host}/meta/oauth2callback"}
+
+
+@app.get("/meta/oauth2callback")
+def meta_oauth_callback(request: Request):
+    """Handle Meta OAuth callback — saves to both channel (old flow) and social_media.json (new Social Media page)."""
+    from urllib.parse import urlparse, parse_qs
+    text = str(request.url)
+    is_url = "://" in text or text.startswith("localhost")
+    q = parse_qs(urlparse(text).query) if is_url else {}
+    if q.get("error"):
+        msg = f"✗ Meta said: {q['error'][0]}"
+    else:
+        code = (q.get("code") or [""])[0]
+        state = (q.get("state") or [None])[0]
+        entry = _META_OAUTH.get(state) if state else None
+        # Check if this is from the Social Media page (no channel entry)
+        is_social_media_page = getattr(S, "_meta_platform", None) is not None and not entry
+        if not entry and not is_social_media_page:
+            msg = "✗ Sign-in expired — click Connect again"
+        elif not code:
+            msg = "✗ No code found"
+        else:
+            try:
+                host = (request.headers.get("host") or "").split(":")[0]
+                local = host in ("localhost", "127.0.0.1")
+                if local:
+                    redirect = f"http://{host}:{request.url.port or 80}/meta/oauth2callback"
+                else:
+                    redirect = f"https://{host}/meta/oauth2callback"
+                token_data = meta_posting.exchange_code_for_token(code, redirect)
+                if not token_data:
+                    msg = "✗ Meta rejected the code"
+                else:
+                    # Save to social_media.json (Social Media page accounts)
+                    sm = get_social_media_accounts()
+                    
+                    # Instagram account
+                    ig_user_id = token_data.get("ig_user_id", "")
+                    ig_name = token_data.get("ig_username", "Instagram")
+                    if ig_user_id:
+                        # Check if already exists
+                        existing = [a for a in sm["instagram"] if a["id"] == ig_user_id]
+                        if existing:
+                            existing[0].update({
+                                "name": ig_name,
+                                "username": token_data.get("ig_username", ""),
+                                "access_token": token_data["access_token"],
+                                "token_expires_at": token_data.get("token_expires_at"),
+                            })
+                        else:
+                            sm["instagram"].append({
+                                "id": ig_user_id,
+                                "name": ig_name,
+                                "username": token_data.get("ig_username", ""),
+                                "access_token": token_data["access_token"],
+                                "token_expires_at": token_data.get("token_expires_at"),
+                            })
+                    
+                    # Facebook pages
+                    fb_pages = token_data.get("fb_pages", [])
+                    for page in fb_pages:
+                        page_id = page.get("id", "")
+                        page_name = page.get("name", "Facebook Page")
+                        if page_id:
+                            existing = [a for a in sm["facebook"] if a["id"] == page_id]
+                            if existing:
+                                existing[0].update({
+                                    "name": page_name,
+                                    "page_id": page_id,
+                                    "page_token": page.get("access_token", token_data.get("access_token", "")),
+                                })
+                            else:
+                                sm["facebook"].append({
+                                    "id": page_id,
+                                    "name": page_name,
+                                    "page_id": page_id,
+                                    "page_token": page.get("access_token", token_data.get("access_token", "")),
+                                })
+                    
+                    save_social_media_accounts(sm)
+                    
+                    # Also save to channel if from old flow
+                    if entry:
+                        cid, _ = entry
+                        ch = get_channel(cid)
+                        if ch:
+                            chs = load_channels()
+                            for c in chs:
+                                if c["id"] == cid:
+                                    c.setdefault("meta", {})
+                                    c["meta"]["instagram"] = {
+                                        "connected": True,
+                                        "access_token": token_data["access_token"],
+                                        "ig_user_id": ig_user_id,
+                                        "token_expires_at": token_data.get("token_expires_at"),
+                                    }
+                                    c["meta"]["facebook"] = {
+                                        "connected": True,
+                                        "fb_page_id": token_data.get("fb_page_id"),
+                                        "fb_page_token": token_data.get("fb_page_token"),
+                                        "fb_pages": fb_pages,
+                                    }
+                            save_channels(chs)
+                            for k in list(_META_OAUTH.keys()):
+                                _META_OAUTH.pop(k, None)
+                            S.log(f"Meta connected for channel '{ch['name']}'")
+                            msg = "✓ Instagram & Facebook connected"
+                        else:
+                            msg = "✗ Channel not found"
+                    else:
+                        # Social Media page flow
+                        platform = getattr(S, "_meta_platform", "instagram")
+                        setattr(S, "_meta_platform", None)
+                        S.log(f"Social media account connected: {platform}")
+                        msg = f"✓ {platform.title()} connected"
+            except Exception as e:
+                msg = f"✗ Meta error: {str(e)[:200]}"
+    payload = json.dumps({"type": "meta-signin", "ok": msg.startswith("✓"), "message": msg})
+    return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Meta Sign In</title></head><body style="font-family:system-ui;padding:40px;text-align:center">
+<h2>{msg}</h2>
+<p id="status">Please wait…</p>
+<script>
+(function(){{
+  var payload = {payload};
+  var statusEl = document.getElementById('status');
+  if (window.opener && !window.opener.closed) {{
+    try {{ window.opener.postMessage(payload, '*'); }} catch(e) {{}}
+  }}
+  try {{ localStorage.setItem('meta_oauth_callback', JSON.stringify(payload));
+    setTimeout(function() {{ localStorage.removeItem('meta_oauth_callback'); }}, 5000); }} catch(e) {{}}
+  statusEl.textContent = '✓ You can close this window now.';
+  setTimeout(function() {{ window.close(); }}, 2000);
+}})();
+</script></body></html>""")
+
+
+@app.post("/api/channels/{cid}/meta/disconnect")
+def meta_disconnect(cid: str):
+    """Remove Meta OAuth token from a channel."""
+    chs = load_channels()
+    for c in chs:
+        if c["id"] == cid:
+            c.pop("meta", None)
+            c.pop("post_to_instagram", None)
+            c.pop("post_to_facebook", None)
+    save_channels(chs)
+    S.log(f"Meta disconnected for channel {cid}")
+    return {"ok": True}
+
+
+class MetaSettingsIn(BaseModel):
+    meta_app_id: str = ""
+    meta_app_secret: str = ""
+
+
+@app.post("/api/meta/settings")
+def set_meta_settings(s: MetaSettingsIn):
+    """Save Meta App ID and Secret in config."""
+    c = load_json(CONFIG_FILE, {})
+    c["meta_app_id"] = s.meta_app_id.strip()
+    c["meta_app_secret"] = s.meta_app_secret.strip()
+    save_json(CONFIG_FILE, c)
+    S.log("Meta App ID/Secret saved")
+    return {"ok": True}
+
+
+# ---------------------------------------------------------------- Social Media Page
+
+SOCIAL_MEDIA_FILE = ROOT / "social_media.json"
+
+
+def get_social_media_accounts():
+    """Load social media accounts from file."""
+    return load_json(SOCIAL_MEDIA_FILE, {"instagram": [], "facebook": [], "tiktok": []})
+
+
+def save_social_media_accounts(data):
+    """Save social media accounts to file."""
+    save_json(SOCIAL_MEDIA_FILE, data)
+
+
+def get_meta_oauth_url(platform):
+    """Build Meta OAuth URL for Instagram or Facebook."""
+    c = cfg()
+    app_id = c.get("meta_app_id", "")
+    if not app_id:
+        return None
+    redirect_uri = f"{os.environ.get('APP_BASE_URL', 'https://studio.dhakaexpressbd.net')}/meta/oauth2callback"
+    # Facebook Pages scopes only — Instagram product not available in this Meta app
+    scope = "pages_show_list,pages_read_engagement,pages_manage_posts"
+    if platform == "facebook":
+        scope = "pages_show_list,pages_read_engagement,pages_manage_posts"
+    state = uuid.uuid4().hex
+    S._meta_state = state  # store for callback verification
+    return (f"https://www.facebook.com/v18.0/dialog/oauth"
+            f"?client_id={app_id}"
+            f"&redirect_uri={redirect_uri}"
+            f"&scope={scope}"
+            f"&state={state}"
+            f"&response_type=code")
+
+
+class SocialMediaConnectIn(BaseModel):
+    platform: str = "instagram"  # instagram, facebook, tiktok
+
+
+@app.post("/api/social-media/connect")
+def social_media_connect(req: SocialMediaConnectIn):
+    """Start OAuth flow for a social media platform."""
+    platform = req.platform.lower()
+    if platform in ("instagram", "facebook"):
+        url = get_meta_oauth_url(platform)
+        if not url:
+            return {"ok": False, "error": "Meta App credentials not configured. Please save them first."}
+        # Store the platform for the callback
+        S._meta_platform = platform
+        return {"ok": True, "url": url}
+    elif platform == "tiktok":
+        c = cfg()
+        tk_key = c.get("tiktok_client_key", "")
+        if not tk_key:
+            return {"ok": False, "error": "TikTok Client Key not configured. Please save it first."}
+        redirect_uri = f"{os.environ.get('APP_BASE_URL', 'https://studio.dhakaexpressbd.net')}/tiktok/oauth2callback"
+        state = uuid.uuid4().hex
+        _TIKTOK_OAUTH[state] = (time.time())
+        url = tiktok_posting.get_oauth_url(tk_key, redirect_uri, state)
+        return {"ok": True, "url": url}
+    return {"ok": False, "error": f"Unknown platform: {platform}"}
+
+
+class SocialMediaDisconnectIn(BaseModel):
+    platform: str
+    account_id: str
+
+
+@app.post("/api/social-media/disconnect")
+def social_media_disconnect(req: SocialMediaDisconnectIn):
+    """Remove a social media account."""
+    sm = get_social_media_accounts()
+    platform = req.platform.lower()
+    if platform in sm:
+        sm[platform] = [a for a in sm[platform] if a["id"] != req.account_id]
+        save_social_media_accounts(sm)
+        S.log(f"Disconnected {platform} account {req.account_id}")
+    # Also remove from channel links
+    chs = load_channels()
+    for ch in chs:
+        links = ch.get("social_media_links", {})
+        if platform in links:
+            links[platform] = [a for a in links[platform] if a != req.account_id]
+            ch["social_media_links"] = links
+    save_channels(chs)
+    return {"ok": True}
+
+
+class SocialMediaLinkIn(BaseModel):
+    channel_id: str
+    links: dict  # { "instagram": [account_ids], "facebook": [account_ids] }
+
+
+@app.post("/api/social-media/link")
+def social_media_link(req: SocialMediaLinkIn):
+    """Link social media accounts to a YouTube channel."""
+    chs = load_channels()
+    for ch in chs:
+        if ch["id"] == req.channel_id:
+            ch["social_media_links"] = req.links
+            save_channels(chs)
+            S.log(f"Social media links updated for channel {req.channel_id}")
+            return {"ok": True}
+    return {"ok": False, "error": "Channel not found"}
+
+
+# ---------------------------------------------------------------- TikTok OAuth
+
+class TikTokSettingsIn(BaseModel):
+    tiktok_client_key: str = ""
+    tiktok_client_secret: str = ""
+
+
+@app.post("/api/tiktok/settings")
+def set_tiktok_settings(s: TikTokSettingsIn):
+    """Save TikTok Client Key and Secret in config."""
+    c = load_json(CONFIG_FILE, {})
+    c["tiktok_client_key"] = s.tiktok_client_key.strip()
+    c["tiktok_client_secret"] = s.tiktok_client_secret.strip()
+    save_json(CONFIG_FILE, c)
+    S.log("TikTok Client Key/Secret saved")
+    return {"ok": True}
+
+
+@app.get("/tiktok/oauth2callback")
+def tiktok_oauth_callback(request: Request):
+    """Handle TikTok OAuth callback."""
+    code = request.query_params.get("code", "")
+    state = request.query_params.get("state", "")
+    error = request.query_params.get("error", "")
+    c = cfg()
+    tk_key = c.get("tiktok_client_key", "")
+    tk_secret = c.get("tiktok_client_secret", "")
+    redirect_uri = f"{os.environ.get('APP_BASE_URL', 'https://studio.dhakaexpressbd.net')}/tiktok/oauth2callback"
+
+    if error or not code:
+        return HTMLResponse(f"""
+        <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+        <h2>TikTok sign-in failed</h2>
+        <p>{error or 'No authorization code received.'}</p>
+        <p>You can close this window.</p>
+        </body></html>""")
+
+    if not tk_key or not tk_secret:
+        return HTMLResponse("""
+        <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+        <h2>TikTok credentials not configured</h2>
+        <p>Please save your TikTok Client Key and Secret in the Social Media page first.</p>
+        </body></html>""")
+
+    try:
+        token_data = tiktok_posting.exchange_code(tk_key, tk_secret, code, redirect_uri)
+        if not token_data:
+            return HTMLResponse("""
+            <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+            <h2>TikTok token exchange failed</h2>
+            <p>Could not get access token from TikTok.</p>
+            </body></html>""")
+
+        # Get user info
+        user_info = tiktok_posting.get_user_info(token_data["access_token"])
+        display_name = user_info.get("display_name", "TikTok Account") if user_info else "TikTok Account"
+
+        # Save to social_media.json
+        sm = get_social_media_accounts()
+        sm["tiktok"].append({
+            "id": token_data.get("open_id", uuid.uuid4().hex[:8]),
+            "name": display_name,
+            "access_token": token_data["access_token"],
+            "refresh_token": token_data.get("refresh_token", ""),
+            "expires_at": token_data.get("expires_at", 0),
+            "connected": True,
+        })
+        save_social_media_accounts(sm)
+        S.log(f"TikTok connected: {display_name}")
+
+        return HTMLResponse(f"""
+        <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+        <h2 style="color:#10b981">✓ Connected!</h2>
+        <p>TikTok account <strong>{display_name}</strong> connected successfully.</p>
+        <p>You can close this window now.</p>
+        <script>
+        if(window.opener) {{
+            window.opener.postMessage('tiktok_connected','*');
+            window.close();
+        }} else {{
+            setTimeout(function() {{ window.close(); }}, 2000);
+        }}
+        </script>
+        </body></html>""")
+    except Exception as e:
+        S.log(f"TikTok callback error: {e}")
+        return HTMLResponse(f"""
+        <html><body style="font-family:sans-serif;text-align:center;padding:60px">
+        <h2>Error</h2><p>{e}</p>
+        <p>You can close this window.</p>
+        </body></html>""")
+
+
+@app.get("/oauth2callback")
+def oauth_callback(request: Request):
+    res = finish_oauth(str(request.url))
+    ok = res.get("ok", False)
+    if ok:
+        msg = f"✓ YouTube connected for {res.get('channel', 'your channel')}"
+    else:
+        msg = f"✗ {res.get('error', 'unknown error')}"
+    payload = json.dumps({"type": "yt-signin", **res})
+    return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>YouTube Sign In</title></head><body style="font-family:system-ui;padding:40px;text-align:center">
+<h2>{msg}</h2>
+<p id="status">Please wait…</p>
+<script>
+(function(){{
+  var payload = {payload};
+  var statusEl = document.getElementById('status');
+  var notified = false;
+
+  // Try to notify the opener (the dashboard tab) via postMessage
+  // This works when the window was opened by window.open() as a popup
+  if (window.opener && !window.opener.closed) {{
+    try {{
+      window.opener.postMessage(payload, '*');
+      notified = true;
+    }} catch(e) {{
+      try {{ window.opener.postMessage(payload, document.location.origin); notified = true; }} catch(e2) {{}}
+    }}
+  }}
+
+  // Also try to notify ALL windows on the same origin (handles tab scenario)
+  try {{
+    // Broadcast via localStorage event — any tab on the same origin will receive it
+    localStorage.setItem('yt_oauth_callback', JSON.stringify(payload));
+    setTimeout(function() {{ localStorage.removeItem('yt_oauth_callback'); }}, 5000);
+  }} catch(e) {{}}
+
+  if (notified) {{
+    statusEl.textContent = 'Signing in…';
+    setTimeout(function() {{
+      statusEl.textContent = '✓ You can close this window now.';
+    }}, 1000);
+    setTimeout(function() {{ window.close(); }}, 2000);
+  }} else if (window.dialogArguments) {{
+    window.close();
+  }} else {{
+    // No opener — this opened as a regular tab
+    // The dashboard's polling will detect the connection automatically
+    statusEl.textContent = '✓ Connection saved. Returning to dashboard…';
+    setTimeout(function() {{
+      window.location.href = '/';
+    }}, 2000);
+  }}
+}})();
+</script></body></html>""")
+
+
+# ---------------------------------------------------------------- music library
+@app.get("/api/music")
+def list_music():
+    return {"tracks": music_tracks()}
+
+
+@app.post("/api/music")
+async def upload_music(request: Request):
+    from urllib.parse import unquote
+    name = Path(unquote(request.headers.get("x-filename", ""))).name
+    if not name or Path(name).suffix.lower() not in (".mp3", ".m4a", ".wav", ".ogg", ".aac", ".flac"):
+        return {"ok": False, "error": "send an mp3 / m4a / wav / ogg file"}
+    data = await request.body()
+    if len(data) > 40 * 1024 * 1024:
+        return {"ok": False, "error": "file is over 40 MB"}
+    MUSIC_DIR.mkdir(exist_ok=True)
+    (MUSIC_DIR / name).write_bytes(data)
+    S.log(f"music track added: {name}")
+    return {"ok": True, "tracks": music_tracks()}
+
+
+@app.delete("/api/music/{name}")
+def delete_music(name: str):
+    p = MUSIC_DIR / Path(name).name
+    if p.exists():
+        p.unlink()
+    return {"ok": True, "tracks": music_tracks()}
+
+
+@app.post("/api/channels/{cid}/duplicate")
+def duplicate_channel(cid: str):
+    """Duplicate a channel with a new ID, keeping all settings except YouTube connection."""
+    ch = get_channel(cid)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    chs = load_channels()
+    new_cid = uuid.uuid4().hex[:6]
+    # Copy all settings except id, token_file, youtube connection
+    dup = {
+        "id": new_cid,
+        "name": ch["name"] + " (copy)",
+        "youtube": ch.get("youtube", True),
+        "enabled": False,  # start disabled so user can adjust niche first
+        "niche": ch.get("niche", "mixed"),
+        "custom_niche": ch.get("custom_niche", ""),
+        "language": ch.get("language", "en"),
+        "interval_minutes": ch.get("interval_minutes", 1440),
+        "privacy": ch.get("privacy", "public"),
+        "made_for_kids": ch.get("made_for_kids", False),
+        "script_provider": ch.get("script_provider", ""),
+        "image_provider": ch.get("image_provider", ""),
+        "length": ch.get("length", "long"),
+        "daily_video_count": ch.get("daily_video_count", 1),
+        "clip_duration": ch.get("clip_duration", 60),
+        "clip_uploads_per_day": ch.get("clip_uploads_per_day", 5),
+        "clip_sources": [dict(source) for source in ch.get("clip_sources", [])],
+        "fb_page_id": ch.get("fb_page_id", ""),
+        "post_to_facebook": ch.get("post_to_facebook", False),
+        "type": ch.get("type", "shorts"),  # preserve channel type
+        "scenes": ch.get("scenes", 12),
+        "voice": ch.get("voice", ""),
+        "voice_style": ch.get("voice_style", "original"),
+        "custom_instruction": ch.get("custom_instruction", ""),
+        "watermark_text": ch.get("watermark_text", ""),
+        "thumbnail_file": ch.get("thumbnail_file", ""),
+        "intro_file": ch.get("intro_file", ""),
+        "outro_file": ch.get("outro_file", ""),
+        "token_file": None,  # new channel needs its own YouTube sign-in
+    }
+    chs.append(dup)
+    save_channels(chs)
+    S.log(f"duplicated channel '{ch['name']}' → '{dup['name']}' (change niche and enable)")
+    return {"ok": True, "id": new_cid, "name": dup["name"]}
+
+
+@app.delete("/api/channels/{cid}")
+def del_channel(cid: str):
+    chs = [ch for ch in load_channels() if ch["id"] != cid]
+    save_channels(chs)
+    with S.lock:
+        S.queue = [q for q in S.queue if q[0] != cid]
+        save_queue()
+    return {"ok": True}
+
+
+class GenerateIn(BaseModel):
+    channel_id: str = ""
+
+
+@app.post("/api/generate")
+def generate(g: GenerateIn = GenerateIn()):
+    """Generate a video for a channel. Adds to the end of the queue normally.
+    Priority reordering is done from the queue table via /api/queue/move and /api/queue/bump.
+    """
+    chs = load_channels()
+    if not chs:
+        return {"ok": False, "error": "add a channel first"}
+    cid = g.channel_id or next((c["id"] for c in chs if c.get("enabled")), chs[0]["id"])
+    if not get_channel(cid):
+        return {"ok": False, "error": "unknown channel"}
+    ch = get_channel(cid)
+    if ch.get("type") == "clipping":
+        return {"ok": False, "error": "Use the Clipping Story page to queue clipping jobs."}
+    today_str = datetime.now().strftime('%Y-%m-%d')
+    daily = max(1, ch.get("daily_video_count", 1))
+    uploads = load_json(UPLOADS_FILE, {})
+    uploaded = sum(1 for v in uploads.values() if v.get("channel_id") == cid and v.get("date", "").startswith(today_str))
+    pending = load_pending_uploads()
+    pending_count = _generation_pending_count(pending, cid)
+    total = uploaded + pending_count
+    if total >= daily:
+        return {"ok": False, "error": f"daily quota reached ({total}/{daily}) — try again tomorrow"}
+    if not enqueue(cid, "manual"):
+        return {"ok": False, "error": "this channel is already running or queued"}
+    with S.lock:
+        pos = len(S.queue)
+    if S.running:
+        return {"ok": True, "queued": True, "message": f"Added to queue (position #{pos})."}
+    return {"ok": True, "queued": False, "message": "Started — watch the log."}
+
+
+@app.post("/api/cancel")
+def cancel():
+    with S.lock:
+        dropped = len(S.queue)
+        S.queue.clear()
+        save_queue()
+    if S.proc and S.proc.poll() is None:
+        S.cancelled = True
+        S.proc.terminate()
+        return {"ok": True, "cancelled": True, "dropped": dropped}
+    return {"ok": True, "cancelled": False, "dropped": dropped}
+
+
+class QueueMoveIn(BaseModel):
+    index: int  # 0-based index in S.queue
+    direction: str = "up"  # "up" or "down"
+
+
+@app.post("/api/queue/move")
+def queue_move(qm: QueueMoveIn):
+    """Move a queued item up or down in the queue order."""
+    with S.lock:
+        if not S.queue:
+            return {"ok": False, "error": "queue is empty"}
+        idx = qm.index
+        if idx < 0 or idx >= len(S.queue):
+            return {"ok": False, "error": "invalid index"}
+        if qm.direction == "up":
+            new_idx = max(0, idx - 1)
+        else:
+            new_idx = min(len(S.queue) - 1, idx + 1)
+        if new_idx == idx:
+            return {"ok": True, "message": "already at edge"}
+        S.queue[idx], S.queue[new_idx] = S.queue[new_idx], S.queue[idx]
+        save_queue()
+    return {"ok": True, "message": f"moved to position #{new_idx + 1}"}
+
+
+class QueueBumpIn(BaseModel):
+    index: int  # 0-based index in S.queue
+
+
+@app.post("/api/queue/bump")
+def queue_bump(qb: QueueBumpIn):
+    """Bump a queued item to the front of the queue (runs next after current video)."""
+    with S.lock:
+        if not S.queue:
+            return {"ok": False, "error": "queue is empty"}
+        idx = qb.index
+        if idx < 0 or idx >= len(S.queue):
+            return {"ok": False, "error": "invalid index"}
+        item = S.queue.pop(idx)
+        S.queue.insert(0, item)
+        save_queue()
+    return {"ok": True, "message": "bumped to front"}
+
+
+class QueueRemoveIn(BaseModel):
+    index: int  # 0-based index in S.queue
+
+
+@app.post("/api/queue/remove")
+def queue_remove(qr: QueueRemoveIn):
+    """Remove a specific item from the queue by index."""
+    with S.lock:
+        if not S.queue:
+            return {"ok": False, "error": "queue is empty"}
+        idx = qr.index
+        if idx < 0 or idx >= len(S.queue):
+            return {"ok": False, "error": "invalid index"}
+        removed = S.queue.pop(idx)
+        save_queue()
+    ch_name = next((ch["name"] for ch in load_channels() if ch["id"] == removed[0]), removed[0])
+    return {"ok": True, "message": f"removed '{ch_name}' from queue"}
+
+
+@app.post("/api/pause")
+def pause():
+    """Pause all generation. Stops the scheduler from starting new jobs."""
+    with S.lock:
+        S.paused = True
+        S.pause_reason = "Paused by user"
+        was_running = S.running is not None
+        had_queue = len(S.queue) > 0
+    S.log("generation paused by user")
+    return {"ok": True, "was_running": was_running, "queue_cleared": not had_queue, "reason": S.pause_reason}
+
+
+@app.post("/api/resume")
+def resume():
+    """Resume generation after pause."""
+    with S.lock:
+        S.paused = False
+        reason = S.pause_reason
+        S.pause_reason = ""
+    S.log(f"generation resumed (was: {reason})")
+    return {"ok": True, "previous_reason": reason}
+
+
+# ---------------------------------------------------------------- Batch Jobs
+
+BATCH_JOBS_FILE = ROOT / "batch_jobs.json"
+
+
+class BatchJobIn(BaseModel):
+    channel_id: str = ""
+    niche: str = "history_disasters"
+    custom_niche: str = ""
+    scenes: int = 12
+    voice: str = ""
+    instruction: str = ""
+    count: int = 1
+    daily_limit: int = 5
+    privacy: str = "public"
+    made_for_kids: bool = False
+
+
+def load_batch_jobs():
+    return load_json(BATCH_JOBS_FILE, [])
+
+
+def save_batch_jobs(jobs):
+    save_json(BATCH_JOBS_FILE, jobs)
+
+
+@app.post("/api/batch-jobs")
+def create_batch_job(b: BatchJobIn = BatchJobIn()):
+    """Create a new batch job with custom settings."""
+    ch = get_channel(b.channel_id)
+    if not ch:
+        return {"ok": False, "error": "unknown channel"}
+    if not ch.get("enabled"):
+        return {"ok": False, "error": "channel is disabled"}
+
+    job_id = str(uuid.uuid4())[:8]
+    job = {
+        "job_id": job_id,
+        "channel_id": b.channel_id,
+        "niche": b.niche,
+        "custom_niche": b.custom_niche,
+        "scenes": min(max(3, b.scenes), 200),
+        "voice": b.voice,
+        "instruction": b.instruction,
+        "count": min(max(1, b.count), 50),
+        "daily_limit": min(max(1, b.daily_limit), 50),
+        "privacy": b.privacy,
+        "made_for_kids": b.made_for_kids,
+        "status": "pending",
+        "done": 0,
+        "total": min(max(1, b.count), 50),
+        "current_video": "",
+        "error": "",
+        "created_at": time.time(),
+    }
+    jobs = load_batch_jobs()
+    jobs.append(job)
+    save_batch_jobs(jobs)
+    S.log(f"batch job created: {job_id} for '{ch['name']}' ({b.count} videos, {b.scenes} scenes)")
+    return {"ok": True, "job_id": job_id}
+
+
+@app.get("/api/batch-jobs")
+def list_batch_jobs():
+    """List all batch jobs."""
+    jobs = load_batch_jobs()
+    # Clean up old done jobs (keep last 20)
+    done = [j for j in jobs if j["status"] in ("done", "failed", "cancelled")]
+    if len(done) > 20:
+        jobs = [j for j in jobs if j["status"] not in ("done", "failed", "cancelled")] + done[-20:]
+    return {"ok": True, "jobs": jobs}
+
+
+@app.delete("/api/batch-jobs/{job_id}")
+def cancel_batch_job(job_id: str):
+    """Cancel a batch job."""
+    jobs = load_batch_jobs()
+    for j in jobs:
+        if j["job_id"] == job_id:
+            if j["status"] in ("done", "failed", "cancelled"):
+                return {"ok": False, "error": "job already finished"}
+            j["status"] = "cancelled"
+            j["error"] = "Cancelled by user"
+            save_batch_jobs(jobs)
+            S.log(f"batch job cancelled: {job_id}")
+            return {"ok": True}
+    return {"ok": False, "error": "job not found"}
+
+
+def batch_worker_loop():
+    """Background worker that processes batch jobs."""
+    while True:
+        try:
+            jobs = load_batch_jobs()
+            active = [j for j in jobs if j["status"] in ("pending", "running")]
+            if not active and not S.proc:
+                time.sleep(5)
+                continue
+
+            # Check if a pipeline is currently running for a batch job
+            if S.proc and S.batch_job_id:
+                job = next((j for j in jobs if j["job_id"] == S.batch_job_id), None)
+                if job and S.proc.poll() is not None:
+                    # Pipeline finished
+                    ret = S.proc.returncode
+                    if ret == 0:
+                        job["done"] += 1
+                        job["current_video"] = ""
+                        if job["done"] >= job["total"]:
+                            job["status"] = "done"
+                        else:
+                            job["status"] = "pending"
+                    else:
+                        job["status"] = "failed"
+                        job["error"] = f"Pipeline exited with code {ret}"
+                    save_batch_jobs(jobs)
+                    S.proc = None
+                    S.batch_job_id = None
+                    S.log(f"batch job {S.batch_job_id or 'unknown'} pipeline finished (exit {ret})")
+                time.sleep(5)
+                continue
+
+            # Find next pending job
+            next_job = None
+            for j in active:
+                if j["status"] == "pending":
+                    next_job = j
+                    break
+
+            if next_job:
+                ch = get_channel(next_job["channel_id"])
+                if not ch:
+                    next_job["status"] = "failed"
+                    next_job["error"] = "Channel not found"
+                    save_batch_jobs(jobs)
+                    continue
+
+                # Check daily limit
+                today_key = _today_key(next_job["channel_id"])
+                uploaded = daily_counts.get(today_key, 0)
+                if uploaded >= next_job["daily_limit"]:
+                    next_job["status"] = "paused"
+                    next_job["error"] = f"Daily limit reached ({next_job['daily_limit']}/{next_job['daily_limit']})"
+                    save_batch_jobs(jobs)
+                    time.sleep(60)
+                    continue
+
+                # Start pipeline
+                next_job["status"] = "running"
+                folder = datetime.now().strftime("%Y-%m-%d") + f"_batch_{next_job['job_id']}_{next_job['done']}"
+                next_job["current_video"] = f"Generating video {next_job['done'] + 1}/{next_job['total']}..."
+                save_batch_jobs(jobs)
+                S.batch_job_id = next_job["job_id"]
+
+                cmd = [sys.executable, "-u", str(ROOT / "pipeline.py"),
+                       "--channel", next_job["channel_id"], "--date", folder]
+                if next_job["scenes"] > 0:
+                    cmd.extend(["--scenes", str(next_job["scenes"])])
+                if next_job["voice"]:
+                    cmd.extend(["--voice", next_job["voice"]])
+                if next_job["instruction"]:
+                    cmd.extend(["--custom-instruction", next_job["instruction"]])
+
+                env = os.environ.copy()
+                env.pop("GEMINI_KEYS", None)
+                S.proc = subprocess.Popen(cmd, cwd=str(ROOT), env=env,
+                                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+                S.log(f"batch job {next_job['job_id']}: starting pipeline for video {next_job['done'] + 1}")
+                for line in S.proc.stdout:
+                    line = line.rstrip()
+                    if line and "HTTPS proxies" not in line:
+                        S.log(f"      {line}")
+            else:
+                time.sleep(5)
+        except Exception as e:
+            S.log(f"batch worker error: {e}")
+            time.sleep(10)
+
+
+# Initialize batch_job_id tracking
+S.batch_job_id = None
+
+
 @app.get("/api/videos")
 def videos():
     uploads = load_json(UPLOADS_FILE, {})
     pending = load_pending_uploads()
+    if not isinstance(uploads, dict):
+        uploads = {}
+    if not isinstance(pending, dict):
+        pending = {}
     out = []
     if OUT.exists():
         for d in sorted(OUT.iterdir(), key=lambda p: p.stat().st_mtime, reverse=True):
@@ -3581,11 +4847,14 @@ def _character_profile_response(profile):
 
 class CharacterVideoProfileIn(BaseModel):
     name: str = ""
+    content_mode: str = "cinematic_story"
+    visual_source: str = "ai_video"
     niche: str = "history_disasters"
     custom_niche: str = ""
     daily_video_target: int = 1
     auto_generate: bool = False
     auto_publish: bool = False
+    use_colab_lipsync: bool = False
     target_runtime_minutes: int = 10
     scene_duration_seconds: int = 10
     aspect_ratio: str = "16:9"
@@ -3615,9 +4884,39 @@ class CharacterVideoScheduleIn(BaseModel):
     publish_at: str
 
 
+class CharacterVideoColabFailureIn(BaseModel):
+    error: str = ""
+
+
+class CharacterVideoColabSettingsIn(BaseModel):
+    public_base_url: str = ""
+
+
+class CharacterVideoColabLogIn(BaseModel):
+    message: str
+    level: str = "info"
+    job_id: str = ""
+    status: str = ""
+
+@app.delete("/api/character-videos/profiles/{profile_id}")
+def delete_character_video_profile(profile_id: str):
+    try:
+        deleted = character_video_store.delete_profile(profile_id)
+    except character_video_store.StoreError as exc:
+        return {"ok": False, "error": str(exc)}
+    if deleted:
+        character_video_store.append_log(f"Deleted character-video profile {profile_id}")
+    return {"ok": deleted, "error": "character profile not found" if not deleted else ""}
+
+class CharacterVideoColabAuthIn(BaseModel):
+    code_or_url: str = ""
+
+
 class CharacterVideoProviderSettingsIn(BaseModel):
     openrouter_api_key: str = ""
     clear_api_key: bool = False
+    script_key_id: str | None = None
+    video_key_id: str | None = None
     selected_model_id: str = ""
     public_base_url: str = ""
     allow_paid_models: bool = False
@@ -3640,19 +4939,522 @@ def character_video_bootstrap():
         "jobs": character_video_store.list_jobs(),
         "destinations": _character_video_destinations(),
         "visual_styles": character_video_store.VISUAL_STYLES,
+        "content_modes": character_video_store.CONTENT_MODES,
+        "visual_sources": character_video_store.VISUAL_SOURCES,
+        "movement_types": character_video_store.MOVEMENT_TYPES,
         "niches": niches,
         "voice_treatments": character_video_store.VOICE_TREATMENTS,
         "languages": LANG_NAMES,
         "voices": VOICE_OPTIONS,
         "provider": {
             "name": "OpenRouter video API",
-            "api_key_configured": bool(provider_settings.get("openrouter_api_key")),
+            "api_key_configured": bool(provider_settings.get("openrouter_api_key")
+                                        or provider_settings.get("video_key_id")
+                                        or _character_video_role_keys(provider_settings, "video")),
+            "script_key_configured": bool(_character_video_role_keys(provider_settings, "script")),
+            "video_key_configured": bool(_character_video_role_keys(provider_settings, "video")),
+            "legacy_api_key_configured": bool(provider_settings.get("openrouter_api_key")),
             "allow_paid_models": provider_settings.get("allow_paid_models") is True,
             "free_only": provider_settings.get("allow_paid_models") is not True,
+            "script_key_id": provider_settings.get("script_key_id", ""),
+            "video_key_id": provider_settings.get("video_key_id", ""),
             "selected_model_id": provider_settings.get("selected_model_id", ""),
             "public_base_url": provider_settings.get("public_base_url", ""),
         },
+        "api_keys": [key_registry.public_key_view(key) for key in all_keys()],
+        "colab": {
+            "worker_token_configured": bool(
+                character_video_store.load_colab_settings().get("worker_token_hash")),
+            "public_base_url": character_video_store.load_colab_settings().get("public_base_url", ""),
+            "google_connected": bool(character_video_store.load_colab_settings().get("oauth_credentials")),
+            "runtime_status": character_video_store.load_colab_settings().get("runtime_status", "disconnected"),
+        },
     }
+
+
+@app.get("/api/character-videos/colab/settings")
+def character_video_colab_settings():
+    settings = character_video_store.load_colab_settings()
+    return {"ok": True, "public_base_url": settings.get("public_base_url", ""),
+            "worker_token_configured": bool(settings.get("worker_token_hash")),
+            "google_connected": bool(settings.get("oauth_credentials")),
+            "runtime_status": settings.get("runtime_status", "disconnected"),
+            "runtime_accelerator": settings.get("runtime_accelerator", ""),
+            "runtime_name": settings.get("runtime_name", "")}
+
+
+@app.get("/api/character-videos/colab/logs")
+def character_video_colab_logs():
+    return {"ok": True, "logs": character_video_store.load_colab_logs()}
+
+
+@app.post("/api/character-videos/colab/settings")
+def save_character_video_colab_settings(req: CharacterVideoColabSettingsIn):
+    with character_video_store.STORE_LOCK:
+        settings = character_video_store.load_colab_settings()
+        settings["public_base_url"] = req.public_base_url
+        try:
+            saved = character_video_store.save_colab_settings(settings)
+        except character_video_store.StoreError as exc:
+            return {"ok": False, "error": str(exc)}
+    return {"ok": True, "public_base_url": saved["public_base_url"],
+            "worker_token_configured": bool(saved.get("worker_token_hash")),
+            "google_connected": bool(saved.get("oauth_credentials")),
+            "runtime_status": saved.get("runtime_status", "disconnected")}
+
+
+def _colab_worker_configured():
+    settings = character_video_store.load_colab_settings()
+    return bool(settings.get("worker_token_hash") or settings.get("oauth_credentials"))
+
+
+@app.post("/api/character-videos/colab/worker-token")
+def create_character_video_colab_worker_token():
+    token = character_video_colab.create_worker_token()
+    with character_video_store.STORE_LOCK:
+        settings = character_video_store.load_colab_settings()
+        settings["worker_token_hash"] = character_video_colab.token_hash(token)
+        character_video_store.save_colab_settings(settings)
+    character_video_store.append_log("Created or rotated the private Colab lip-sync worker token.")
+    return {"ok": True, "token": token, "message": "Copy this token now; it will not be shown again."}
+
+
+def _colab_oauth_callback_details(request):
+    host = (request.headers.get("host") or "").split(":")[0]
+    local = host in ("localhost", "127.0.0.1")
+    if local and CLIENT_SECRET.exists():
+        return CLIENT_SECRET, f"http://{host}:{request.url.port or 80}/colab/oauth2callback", "auto"
+    if CLIENT_SECRET_WEB.exists():
+        return CLIENT_SECRET_WEB, f"https://{host}/colab/oauth2callback", "auto"
+    return CLIENT_SECRET, PASTE_REDIRECT, "paste"
+
+
+@app.post("/api/character-videos/colab/connect")
+def connect_character_video_colab(request: Request):
+    from google_auth_oauthlib.flow import Flow
+
+    secret, redirect_uri, mode = _colab_oauth_callback_details(request)
+    if not secret.is_file():
+        return {"ok": False, "error": "Google OAuth client_secret.json is missing from this Studio server."}
+    try:
+        flow = Flow.from_client_secrets_file(str(secret), scopes=COLAB_API_SCOPES,
+                                             redirect_uri=redirect_uri,
+                                             autogenerate_code_verifier=True)
+        auth_url, state = flow.authorization_url(access_type="offline", prompt="consent")
+    except Exception as exc:
+        return {"ok": False, "error": f"Could not start Google Colab authorization: {str(exc)[:240]}"}
+    now = time.time()
+    for old_state, entry in list(_COLAB_OAUTH.items()):
+        if now - entry[1] > 1800:
+            _COLAB_OAUTH.pop(old_state, None)
+    _COLAB_OAUTH[state] = (flow, now, redirect_uri, mode)
+    return {"ok": True, "auth_url": auth_url, "mode": mode, "callback": redirect_uri}
+
+
+def _finish_character_video_colab_oauth(code_or_url):
+    from urllib.parse import parse_qs, urlparse
+    text = str(code_or_url or "").strip()
+    query = parse_qs(urlparse(text).query) if "://" in text else {}
+    state = (query.get("state") or [None])[0]
+    if query.get("error"):
+        return {"ok": False, "error": f"Google authorization failed: {query['error'][0]}"}
+    entry = _COLAB_OAUTH.get(state) if state else None
+    if not entry:
+        return {"ok": False, "error": "Google sign-in expired or state is missing; click Connect Google again."}
+    flow, started, redirect_uri, _mode = entry
+    if time.time() - started > 1800:
+        _COLAB_OAUTH.pop(state, None)
+        return {"ok": False, "error": "Google sign-in expired; click Connect Google again."}
+    code = (query.get("code") or [text if "://" not in text else ""])[0]
+    if not code:
+        return {"ok": False, "error": "Google did not return an authorization code."}
+    try:
+        flow.fetch_token(code=code)
+        settings = character_video_store.load_colab_settings()
+        settings["oauth_credentials"] = json.loads(flow.credentials.to_json())
+        character_video_store.save_colab_settings(settings)
+    except Exception as exc:
+        return {"ok": False, "error": f"Google rejected the Colab authorization: {str(exc)[:240]}"}
+    _COLAB_OAUTH.pop(state, None)
+    S.log("Google Colab GPU access connected")
+    return {"ok": True, "message": "Google Colab connected. You can now start the GPU worker from Studio."}
+
+
+@app.get("/colab/oauth2callback")
+def character_video_colab_oauth_callback(request: Request):
+    result = _finish_character_video_colab_oauth(str(request.url))
+    message = result.get("message") or result.get("error") or "Google sign-in failed."
+    payload = json.dumps({"type": "colab-signin", "ok": result.get("ok") is True,
+                          "message": message}, ensure_ascii=False).replace("</", "<\\/")
+    from html import escape
+    safe_message = escape(message)
+    return HTMLResponse(f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Colab GPU access</title></head>
+<body style="font-family:system-ui;padding:40px;text-align:center"><h2>{safe_message}</h2>
+<p id="status">You can close this window.</p><script>
+(function(){{var payload={payload};try{{if(window.opener)window.opener.postMessage(payload,'*');}}catch(e){{}}
+try{{localStorage.setItem('colab_oauth_callback',JSON.stringify(payload));setTimeout(function(){{localStorage.removeItem('colab_oauth_callback');}},5000);}}catch(e){{}}
+setTimeout(function(){{window.close();}},1500);}})();</script></body></html>""")
+
+
+@app.post("/api/character-videos/colab/finish-auth")
+def finish_character_video_colab_auth(req: CharacterVideoColabAuthIn):
+    return _finish_character_video_colab_oauth(req.code_or_url)
+
+
+@app.post("/api/character-videos/colab/disconnect")
+def disconnect_character_video_colab():
+    settings = character_video_store.load_colab_settings()
+    if settings.get("runtime_name") or settings.get("runtime_status") in {
+            "connecting", "starting", "running", "ready", "processing", "stopping"}:
+        return {"ok": False, "error": "Stop and release the Colab GPU before disconnecting Google."}
+    settings["oauth_credentials"] = {}
+    character_video_store.save_colab_settings(settings)
+    S.log("Google Colab authorization removed")
+    return {"ok": True}
+
+
+def _set_colab_runtime_state(status, *, error="", runtime_name=None, accelerator=None):
+    settings = character_video_store.load_colab_settings()
+    settings["runtime_status"] = status
+    settings["runtime_error"] = str(error or "")[:500]
+    if runtime_name is not None:
+        settings["runtime_name"] = runtime_name
+    if accelerator is not None:
+        settings["runtime_accelerator"] = accelerator
+    character_video_store.save_colab_settings(settings)
+
+
+def _colab_credentials():
+    from google.auth.transport.requests import Request as GoogleAuthRequest
+    from google.oauth2.credentials import Credentials
+
+    settings = character_video_store.load_colab_settings()
+    data = settings.get("oauth_credentials")
+    if not isinstance(data, dict) or not data:
+        raise RuntimeError("Connect your Google account to Colab in Studio Settings first.")
+    credentials = Credentials.from_authorized_user_info(data, scopes=COLAB_API_SCOPES)
+    refreshed = False
+    if not credentials.valid:
+        if not credentials.refresh_token:
+            raise RuntimeError("Google Colab authorization expired. Disconnect and connect Google again.")
+        credentials.refresh(GoogleAuthRequest())
+        refreshed = True
+    if refreshed:
+        settings["oauth_credentials"] = json.loads(credentials.to_json())
+        character_video_store.save_colab_settings(settings)
+    return credentials
+
+
+def _call_colab_tool(name, arguments=None, *, timeout=60):
+    credentials = _colab_credentials()
+    return colab_runtime.call_tool(credentials.token, name, arguments, timeout=timeout)
+
+
+def _mcp_text(result):
+    output = str(result.get("stdout") or "")
+    if result.get("stderr"):
+        output += "\n" + str(result["stderr"])
+    error = result.get("executionError")
+    if error:
+        raise RuntimeError(f"Colab worker launch failed: {str(error)[:350]}")
+    return output[:1000]
+
+
+def _run_colab_gpu_worker():
+    token = ""
+    try:
+        settings = character_video_store.load_colab_settings()
+        studio_url = settings.get("public_base_url", "")
+        if not studio_url:
+            raise RuntimeError("Save the public Studio HTTPS URL before starting the Colab GPU.")
+        if not COLAB_WORKER_SCRIPT.is_file():
+            raise RuntimeError("The MuseTalk Colab worker script is missing from this installation.")
+        _set_colab_runtime_state("connecting", error="")
+        character_video_store.append_colab_log("Connecting to Google Colab and checking GPU eligibility.")
+
+        runtime_data = _call_colab_tool("list_runtimes")
+        runtime_name = f"runtimes/{COLAB_RUNTIME_ID}"
+        runtimes = runtime_data.get("runtimes") or []
+        runtime = next((item for item in runtimes if item.get("name") == runtime_name), None)
+        if not runtime:
+            specs = _call_colab_tool("list_runtime_specs")
+            gpu_spec = colab_runtime.choose_gpu_spec(specs)
+            accelerator = gpu_spec.get("accelerator", "GPU")
+            _set_colab_runtime_state("starting", accelerator=accelerator)
+            character_video_store.append_colab_log(
+                f"Requesting an eligible Colab {accelerator} GPU runtime; availability and free-tier quotas are controlled by Google.")
+            create_request = {"runtime": {"runtimeSpec": gpu_spec},
+                              "requestId": str(uuid.uuid4()), "runtimeId": COLAB_RUNTIME_ID}
+            try:
+                created = _call_colab_tool("create_runtime", create_request, timeout=600)
+            except colab_runtime.ColabApiError as exc:
+                if "deadline_exceeded" not in str(exc).lower():
+                    raise
+                character_video_store.append_colab_log(
+                    "Colab is still provisioning the GPU; checking the same runtime request again.", level="warning")
+                created = _call_colab_tool("create_runtime", create_request, timeout=600)
+            runtime = created.get("runtime") if isinstance(created.get("runtime"), dict) else created
+            if not runtime.get("name"):
+                runtime["name"] = runtime_name
+            runtime_spec = runtime.get("runtimeSpec") or gpu_spec
+            accelerator = runtime_spec.get("accelerator", accelerator)
+        else:
+            runtime_spec = runtime.get("runtimeSpec") or {}
+            accelerator = runtime_spec.get("accelerator", "GPU")
+            if runtime_spec.get("variant") != "VARIANT_GPU":
+                raise RuntimeError("The saved Studio Colab runtime is not a GPU runtime; stop it and start again.")
+
+        runtime_name = runtime.get("name") or runtime_name
+        _set_colab_runtime_state("starting", runtime_name=runtime_name, accelerator=accelerator)
+        if _COLAB_RUNTIME_STOP.is_set():
+            _call_colab_tool("delete_runtime", {"name": runtime_name, "allowMissing": True}, timeout=120)
+            _set_colab_runtime_state("disconnected", runtime_name="", accelerator="")
+            return
+        connection = runtime.get("connectionInfo") or runtime.get("connection_info")
+        if not connection:
+            runtime = _call_colab_tool("get_runtime", {"name": runtime_name})
+            connection = runtime.get("connectionInfo") or runtime.get("connection_info")
+        if not isinstance(connection, dict):
+            raise RuntimeError("Colab did not provide a runtime connection. Try connecting again.")
+
+        token = character_video_colab.create_worker_token()
+        settings = character_video_store.load_colab_settings()
+        settings["runtime_worker_token_hash"] = character_video_colab.token_hash(token)
+        settings["runtime_worker_token_expires_at"] = time.time() + 12 * 60 * 60
+        settings["runtime_status"] = "starting"
+        settings["runtime_error"] = ""
+        character_video_store.save_colab_settings(settings)
+
+        session_id = f"musetalk-{uuid.uuid4().hex[:16]}"
+        session_result = _call_colab_tool("create_session", {
+            "parent": runtime_name, "sessionId": session_id,
+        })
+        session_resource = session_result.get("session") if isinstance(session_result.get("session"), dict) else session_result
+        session_name = session_resource.get("name") or f"{runtime_name}/sessions/{session_id}"
+        settings = character_video_store.load_colab_settings()
+        settings["runtime_session_name"] = session_name
+        character_video_store.save_colab_settings(settings)
+
+        worker_source = COLAB_WORKER_SCRIPT.read_text(encoding="utf-8")
+        colab_runtime.upload_text_file(connection, "content/ai_story_shorts_musetalk_worker.py", worker_source)
+        if _COLAB_RUNTIME_STOP.is_set():
+            _call_colab_tool("delete_runtime", {"name": runtime_name, "allowMissing": True}, timeout=120)
+            _set_colab_runtime_state("disconnected", runtime_name="", accelerator="")
+            return
+        code = "\n".join((
+            "import os, runpy",
+            f"os.environ['STUDIO_URL'] = {json.dumps(studio_url)}",
+            f"os.environ['STUDIO_WORKER_TOKEN'] = {json.dumps(token)}",
+            "runpy.run_path('/content/ai_story_shorts_musetalk_worker.py', run_name='__main__')",
+        ))
+        execution = {"code": code, "executionId": str(uuid.uuid4()), "session": session_name}
+        result = None
+        for attempt in range(4):
+            try:
+                result = _call_colab_tool("execute_code", execution, timeout=630)
+                break
+            except colab_runtime.ColabApiError as exc:
+                message = str(exc).lower()
+                if ("deadline_exceeded" not in message and "deadline exceeded" not in message
+                        and "unavailable" not in message):
+                    raise
+                current_settings = character_video_store.load_colab_settings()
+                if _COLAB_RUNTIME_STOP.is_set() or (
+                        current_settings.get("runtime_status") == "disconnected"
+                        and not current_settings.get("runtime_name")):
+                    return
+                if attempt < 3:
+                    character_video_store.append_colab_log(
+                        f"Colab worker is still running; reconnecting to its existing execution ({attempt + 1}/3).",
+                        level="warning")
+                    continue
+                character_video_store.append_colab_log(
+                    "Colab worker is still running after the monitoring window; it continues posting progress to Studio.",
+                    level="warning")
+                return
+        output = _mcp_text(result)
+        settings = character_video_store.load_colab_settings()
+        if settings.get("runtime_status") not in {"error", "idle", "disconnected"}:
+            _set_colab_runtime_state("idle", runtime_name=runtime_name, accelerator=accelerator)
+        _call_colab_tool("delete_session", {"name": session_name}, timeout=60)
+        settings = character_video_store.load_colab_settings()
+        settings["runtime_session_name"] = ""
+        character_video_store.save_colab_settings(settings)
+        character_video_store.append_colab_log(
+            f"Colab {accelerator} GPU worker finished its run. {output.strip()[:300]}", level="success")
+    except Exception as exc:
+        if _COLAB_RUNTIME_STOP.is_set():
+            settings = character_video_store.load_colab_settings()
+            settings.update({"runtime_name": "", "runtime_status": "disconnected", "runtime_error": "",
+                             "runtime_session_name": "", "runtime_accelerator": "", "runtime_worker_token_hash": "",
+                             "runtime_worker_token_expires_at": 0})
+            character_video_store.save_colab_settings(settings)
+            return
+        current_settings = character_video_store.load_colab_settings()
+        if current_settings.get("runtime_status") == "disconnected" and not current_settings.get("runtime_name"):
+            return
+        message = str(exc or "Unknown Colab startup error")[:450]
+        if token:
+            message = message.replace(token, "[redacted]")
+        settings = character_video_store.load_colab_settings()
+        settings.update({"runtime_status": "error", "runtime_error": message,
+                         "runtime_worker_token_hash": "", "runtime_worker_token_expires_at": 0})
+        character_video_store.save_colab_settings(settings)
+        character_video_store.append_colab_log(f"Colab GPU worker failed to start: {message}", level="error")
+
+
+def _release_idle_colab_runtime():
+    settings = character_video_store.load_colab_settings()
+    runtime_name = settings.get("runtime_name")
+    if not runtime_name or settings.get("runtime_status") != "idle":
+        return
+    try:
+        _call_colab_tool("delete_runtime", {"name": runtime_name, "allowMissing": True}, timeout=120)
+        settings = character_video_store.load_colab_settings()
+        settings.update({"runtime_name": "", "runtime_status": "disconnected", "runtime_error": "",
+                         "runtime_session_name": "", "runtime_accelerator": "", "runtime_worker_token_hash": "",
+                         "runtime_worker_token_expires_at": 0})
+        character_video_store.save_colab_settings(settings)
+        character_video_store.append_colab_log("No queued lip-sync work for 30 minutes; Colab GPU was released automatically.",
+                                               level="success")
+    except Exception as exc:
+        message = str(exc)[:400]
+        _set_colab_runtime_state("error", error=message, runtime_name=runtime_name)
+        character_video_store.append_colab_log(f"Automatic idle GPU release failed: {message}", level="error")
+
+
+@app.get("/api/character-videos/colab/runtime/status")
+def character_video_colab_runtime_status():
+    settings = character_video_store.load_colab_settings()
+    return {"ok": True, "google_connected": bool(settings.get("oauth_credentials")),
+            "runtime_status": settings.get("runtime_status", "disconnected"),
+            "runtime_accelerator": settings.get("runtime_accelerator", ""),
+            "runtime_error": settings.get("runtime_error", ""),
+            "runtime_name": settings.get("runtime_name", "")}
+
+
+@app.post("/api/character-videos/colab/run")
+def run_character_video_colab_worker():
+    global _COLAB_RUNTIME_THREAD
+    settings = character_video_store.load_colab_settings()
+    if not settings.get("oauth_credentials"):
+        return {"ok": False, "error": "Connect your Google account to Colab first."}
+    if not settings.get("public_base_url"):
+        return {"ok": False, "error": "Save the public Studio HTTPS URL first."}
+    with _COLAB_RUNTIME_LOCK:
+        if _COLAB_RUNTIME_THREAD and _COLAB_RUNTIME_THREAD.is_alive():
+            return {"ok": False, "error": "Colab GPU startup is already in progress."}
+        if (settings.get("runtime_status") in {"starting", "running", "ready", "processing", "connecting"}
+                or (settings.get("runtime_status") == "error" and settings.get("runtime_name"))):
+            return {"ok": False, "error": "The Colab GPU worker is already running. Stop it before starting another."}
+        _COLAB_RUNTIME_STOP.clear()
+        _COLAB_RUNTIME_THREAD = threading.Thread(target=_run_colab_gpu_worker,
+                                                 name="colab-musetalk-controller", daemon=True)
+        _COLAB_RUNTIME_THREAD.start()
+    return {"ok": True, "message": "Colab GPU startup started. Watch the Colab worker activity log for setup and job progress."}
+
+
+@app.post("/api/character-videos/colab/stop")
+def stop_character_video_colab_worker():
+    _COLAB_RUNTIME_STOP.set()
+    settings = character_video_store.load_colab_settings()
+    runtime_name = settings.get("runtime_name") or f"runtimes/{COLAB_RUNTIME_ID}"
+    if not settings.get("oauth_credentials"):
+        return {"ok": False, "error": "Reconnect Google before stopping the managed Colab runtime."}
+    try:
+        _set_colab_runtime_state("stopping", runtime_name=runtime_name)
+        _call_colab_tool("delete_runtime", {"name": runtime_name, "allowMissing": True}, timeout=120)
+        settings = character_video_store.load_colab_settings()
+        settings.update({"runtime_name": "", "runtime_status": "disconnected", "runtime_error": "",
+                         "runtime_session_name": "", "runtime_accelerator": "", "runtime_worker_token_hash": "",
+                         "runtime_worker_token_expires_at": 0})
+        character_video_store.save_colab_settings(settings)
+        character_video_store.append_colab_log("Colab GPU runtime stopped and released.", level="success")
+        return {"ok": True, "message": "Colab GPU runtime stopped."}
+    except Exception as exc:
+        message = str(exc)[:400]
+        _set_colab_runtime_state("error", error=message, runtime_name=runtime_name)
+        character_video_store.append_colab_log(f"Could not stop the Colab runtime: {message}", level="error")
+        return {"ok": False, "error": message}
+
+
+def _character_video_colab_notebook_response(*, download=False):
+    notebook = ROOT.parent / "colab" / "character_video_lipsync.ipynb"
+    if not notebook.is_file():
+        return JSONResponse({"ok": False, "error": "Colab worker notebook is missing"}, status_code=404)
+    public_base_url = character_video_store.load_colab_settings().get("public_base_url", "")
+    if not public_base_url:
+        return JSONResponse({"ok": False, "error": "Save the public Studio URL in Settings before opening the Colab notebook."},
+                            status_code=400)
+    try:
+        notebook_data = json.loads(notebook.read_text(encoding="utf-8"))
+        configured_url = False
+        for cell in notebook_data.get("cells", []):
+            source = cell.get("source")
+            if cell.get("cell_type") != "code" or not isinstance(source, list):
+                continue
+            for index, line in enumerate(source):
+                if line.strip() == 'STUDIO_URL = "__STUDIO_URL__"':
+                    source[index] = f"STUDIO_URL = {json.dumps(public_base_url)}\n"
+                    configured_url = True
+        if not configured_url:
+            return JSONResponse({"ok": False, "error": "Colab notebook is missing its Studio URL placeholder."},
+                                status_code=500)
+    except (OSError, json.JSONDecodeError) as exc:
+        return JSONResponse({"ok": False, "error": f"Could not prepare Colab notebook: {str(exc)[:200]}"},
+                            status_code=500)
+    headers = {"Cache-Control": "private, no-store"}
+    if download:
+        headers["Content-Disposition"] = 'attachment; filename="character_video_lipsync.ipynb"'
+    else:
+        headers["Access-Control-Allow-Origin"] = "https://colab.research.google.com"
+    return Response(content=json.dumps(notebook_data, ensure_ascii=False),
+                    media_type="application/x-ipynb+json", headers=headers)
+
+
+@app.get("/colab/character_video_lipsync.ipynb")
+def public_character_video_colab_notebook():
+    """Serve the secret-free notebook for Colab's open-by-URL flow."""
+    return _character_video_colab_notebook_response()
+
+
+@app.get("/api/character-videos/colab/notebook")
+def download_character_video_colab_notebook():
+    return _character_video_colab_notebook_response(download=True)
+
+
+def _colab_worker_authorized(authorization):
+    value = str(authorization or "")
+    if not value.lower().startswith("bearer "):
+        return False
+    settings = character_video_store.load_colab_settings()
+    token = value[7:].strip()
+    if character_video_colab.verify_worker_token(token, settings.get("worker_token_hash")):
+        return True
+    return (settings.get("runtime_worker_token_expires_at", 0) > time.time()
+            and character_video_colab.verify_worker_token(token, settings.get("runtime_worker_token_hash")))
+
+
+def _colab_task_authorized(job_id, task_token):
+    settings = character_video_store.load_colab_settings()
+    return character_video_colab.verify_job_token(job_id, task_token, settings.get("job_tokens", {}))
+
+
+def _character_video_role_keys(settings, role):
+    key_id = settings.get(f"{role}_key_id")
+    if key_id:
+        try:
+            return [key_registry.resolve_key(all_keys(), key_id, "openrouter", role)["key"]]
+        except ValueError:
+            return []
+    if role == "video" and settings.get("openrouter_api_key"):
+        return [settings["openrouter_api_key"]]
+    keys = [key["key"] for key in all_keys()
+            if key_registry.key_matches_role(key, "openrouter", role) and key.get("key")]
+    if keys:
+        return keys
+    legacy_key = str(settings.get("openrouter_api_key") or "").strip()
+    return [legacy_key] if legacy_key else []
 
 
 @app.get("/api/character-videos/providers")
@@ -3660,7 +5462,7 @@ def character_video_provider_models():
     settings = character_video_store.load_provider_settings()
     try:
         models = character_video_providers.discover_openrouter_video_models(
-            settings.get("openrouter_api_key") or None)
+            (_character_video_role_keys(settings, "video") or [None])[0])
     except character_video_providers.VideoProviderError as exc:
         return {"ok": False, "error": str(exc), "models": []}
     available = []
@@ -3700,6 +5502,14 @@ def save_character_video_provider_settings(req: CharacterVideoProviderSettingsIn
     if req.allow_paid_models and not req.confirm_paid_models:
         return {"ok": False, "error": "Confirm the explicit billable-model opt-in first"}
     current = character_video_store.load_provider_settings()
+    script_key_id = current.get("script_key_id", "") if req.script_key_id is None else req.script_key_id.strip()
+    video_key_id = current.get("video_key_id", "") if req.video_key_id is None else req.video_key_id.strip()
+    for key_id, role in ((script_key_id, "script"), (video_key_id, "video")):
+        if key_id:
+            try:
+                key_registry.resolve_key(all_keys(), key_id, "openrouter", role)
+            except ValueError as exc:
+                return {"ok": False, "error": str(exc)}
     if req.clear_api_key:
         api_key = ""
     elif req.openrouter_api_key.strip() and req.openrouter_api_key.strip() != "***configured***":
@@ -3709,6 +5519,8 @@ def save_character_video_provider_settings(req: CharacterVideoProviderSettingsIn
     try:
         saved = character_video_store.save_provider_settings({
             "openrouter_api_key": api_key,
+            "script_key_id": script_key_id,
+            "video_key_id": video_key_id,
             "allow_paid_models": req.allow_paid_models,
             "selected_model_id": req.selected_model_id,
             "public_base_url": req.public_base_url,
@@ -3718,7 +5530,11 @@ def save_character_video_provider_settings(req: CharacterVideoProviderSettingsIn
     character_video_store.append_log(
         "OpenRouter provider settings updated; "
         + ("billable models explicitly enabled." if saved["allow_paid_models"] else "free-only mode enabled."))
-    return {"ok": True, "api_key_configured": bool(saved["openrouter_api_key"]),
+    return {"ok": True, "api_key_configured": bool(
+                saved.get("openrouter_api_key") or saved.get("video_key_id")
+                or _character_video_role_keys(saved, "video")),
+            "script_key_id": saved.get("script_key_id", ""),
+            "video_key_id": saved.get("video_key_id", ""),
             "allow_paid_models": saved["allow_paid_models"],
             "free_only": not saved["allow_paid_models"],
             "selected_model_id": saved["selected_model_id"],
@@ -3734,6 +5550,8 @@ def create_character_video_profile(req: CharacterVideoProfileIn):
             return {"ok": False, "error": "select a configured niche or provide a custom niche description"}
         if not _validate_character_destination(validated):
             return {"ok": False, "error": "selected publishing destination is no longer connected"}
+        if validated.get("use_colab_lipsync") and not _colab_worker_configured():
+            return {"ok": False, "error": "connect Google Colab or create a manual Colab worker token before enabling lip sync"}
         profile = character_video_store.create_profile(data)
     except character_video_store.StoreError as exc:
         return {"ok": False, "error": str(exc)}
@@ -3753,6 +5571,8 @@ def update_character_video_profile(profile_id: str, req: CharacterVideoProfileIn
             return {"ok": False, "error": "select a configured niche or provide a custom niche description"}
         if not _validate_character_destination(validated):
             return {"ok": False, "error": "selected publishing destination is no longer connected"}
+        if validated.get("use_colab_lipsync") and not _colab_worker_configured():
+            return {"ok": False, "error": "connect Google Colab or create a manual Colab worker token before enabling lip sync"}
         profile = character_video_store.update_profile(profile_id, data)
     except character_video_store.StoreError as exc:
         return {"ok": False, "error": str(exc)}
@@ -3792,6 +5612,12 @@ def _valid_character_reference_bytes(path, kind, extension):
             return True
         except Exception:
             return False
+    if kind == "video":
+        try:
+            character_video_pipeline.verify_actual_motion(path)
+            return True
+        except Exception:
+            return False
     try:
         with Path(path).open("rb") as source:
             header = source.read(16)
@@ -3813,6 +5639,7 @@ def _valid_character_reference_bytes(path, kind, extension):
 @app.post("/api/character-videos/profiles/{profile_id}/references")
 async def upload_character_video_reference(profile_id: str, kind: str = Form(...),
                                            authorized: bool = Form(False), character_name: str = Form(""),
+                                           movement_type: str = Form(""),
                                            file: UploadFile = File(...)):
     profile = character_video_store.get_profile(profile_id)
     if not profile:
@@ -3820,10 +5647,12 @@ async def upload_character_video_reference(profile_id: str, kind: str = Form(...
     if not authorized:
         return {"ok": False, "error": "confirm that you own or are authorized to use this reference"}
     if kind not in character_video_store.REFERENCE_EXTENSIONS:
-        return {"ok": False, "error": "reference type must be image or audio"}
+        return {"ok": False, "error": "reference type must be image, audio, or video"}
     extension = Path(file.filename or "").suffix.lower()
     if extension not in character_video_store.REFERENCE_EXTENSIONS[kind]:
         return {"ok": False, "error": f"unsupported {kind} file type"}
+    if kind == "video" and movement_type not in character_video_store.MOVEMENT_TYPES:
+        return {"ok": False, "error": "choose a movement type for the avatar video"}
     assets_dir = character_video_store.ASSETS_DIR
     assets_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
     try:
@@ -3841,11 +5670,27 @@ async def upload_character_video_reference(profile_id: str, kind: str = Form(...
                 if not chunk:
                     break
                 size += len(chunk)
-                if size > character_video_store.MAX_REFERENCE_BYTES:
-                    raise ValueError("reference file exceeds the 25 MB limit")
+                max_size = (character_video_store.MAX_VIDEO_REFERENCE_BYTES if kind == "video"
+                            else character_video_store.MAX_REFERENCE_BYTES)
+                if size > max_size:
+                    limit_mb = max_size // (1024 * 1024)
+                    raise ValueError(f"reference file exceeds the {limit_mb} MB limit")
                 target.write(chunk)
         if size == 0 or not _valid_character_reference_bytes(temp_path, kind, extension):
-            raise ValueError("file contents do not match a supported image or audio format")
+            raise ValueError(f"file contents do not match a supported {kind} format or the video has no real motion")
+        if kind == "video":
+            try:
+                scan = content_safety.inspect_video_frames(temp_path)
+            except content_safety.ContentSafetyError as exc:
+                character_video_store.append_log(
+                    f"nudity check failed for uploaded avatar movement video: {str(exc)[:300]}")
+                raise
+            if not scan["safe"]:
+                character_video_store.append_log(
+                    f"nudity check flagged uploaded avatar movement video ({scan['frame_count']} sampled frames); upload rejected.")
+                raise ValueError("video upload rejected because sampled frames contain nudity")
+            character_video_store.append_log(
+                f"nudity check passed for uploaded avatar movement video ({scan['frame_count']} sampled frames).")
         temp_path.chmod(0o600)
         os.replace(temp_path, final_path)
         final_path.chmod(0o600)
@@ -3854,7 +5699,8 @@ async def upload_character_video_reference(profile_id: str, kind: str = Form(...
         character_name = re.sub(r"[\x00-\x1f\x7f]", "", character_name).strip()[:120]
         metadata = {"id": asset_id, "kind": kind, "filename": original_name,
                     "extension": extension, "size": size, "content_type": file.content_type or "",
-                    "character_name": character_name, "created_at": time.time(), "authorized": True}
+                    "character_name": character_name, "movement_type": movement_type if kind == "video" else "",
+                    "created_at": time.time(), "authorized": True}
         if not character_video_store.add_reference(profile_id, metadata):
             final_path.unlink(missing_ok=True)
             return {"ok": False, "error": "character profile not found"}
@@ -3863,6 +5709,10 @@ async def upload_character_video_reference(profile_id: str, kind: str = Form(...
         return {"ok": True, "reference": {
             **metadata, "url": f"/api/character-videos/profiles/{profile_id}/references/{asset_id}"}}
     except ValueError as exc:
+        temp_path.unlink(missing_ok=True)
+        final_path.unlink(missing_ok=True)
+        return {"ok": False, "error": str(exc)}
+    except content_safety.ContentSafetyError as exc:
         temp_path.unlink(missing_ok=True)
         final_path.unlink(missing_ok=True)
         return {"ok": False, "error": str(exc)}
@@ -3882,7 +5732,9 @@ def get_character_video_reference(profile_id: str, asset_id: str):
         return JSONResponse({"ok": False, "error": "reference asset not found"}, status_code=404)
     media_types = {".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".png": "image/png",
                    ".webp": "image/webp", ".wav": "audio/wav", ".mp3": "audio/mpeg",
-                   ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".flac": "audio/flac"}
+                   ".m4a": "audio/mp4", ".ogg": "audio/ogg", ".flac": "audio/flac",
+                   ".mp4": "video/mp4", ".mov": "video/quicktime", ".webm": "video/webm",
+                   ".mkv": "video/x-matroska"}
     return FileResponse(path, media_type=media_types.get(path.suffix, "application/octet-stream"),
                         filename=reference.get("filename", path.name))
 
@@ -3935,6 +5787,212 @@ def delete_character_video_reference(profile_id: str, asset_id: str):
 @app.get("/api/character-videos/jobs")
 def list_character_video_jobs():
     return {"ok": True, "jobs": character_video_store.list_jobs()}
+
+
+COLAB_MAX_UPLOAD_BYTES = 1024 * 1024 * 1024
+
+
+def _record_colab_lipsync_failure(job_id, message):
+    settings = character_video_store.load_colab_settings()
+    settings.setdefault("job_tokens", {}).pop(str(job_id), None)
+    character_video_store.save_colab_settings(settings)
+    job = character_video_store.get_job(job_id)
+    if job and job.get("status") == "lipsync_processing":
+        character_video_store.update_job(job_id, {
+            "status": "lipsync_failed", "lipsync_status": "failed",
+            "error": str(message or "Colab lip-sync failed")[:600], "updated_at": time.time(),
+        })
+        character_video_store.append_log(
+            f"Colab lip-sync failed: {str(message or 'unknown error')[:400]}", job_id=job_id)
+
+
+@app.post("/api/character-videos/jobs/{job_id}/lipsync")
+def queue_character_video_lipsync(job_id: str):
+    if not _colab_worker_configured():
+        return {"ok": False, "error": "connect Google Colab or create a manual Colab worker token before queueing lip sync"}
+    with character_video_store.STORE_LOCK:
+        jobs = character_video_store.load_jobs()
+        job = jobs.get(job_id)
+        if not job:
+            return {"ok": False, "error": "character-video job not found"}
+        profile = job.get("profile_snapshot") or {}
+        if profile.get("content_mode") != "avatar_advice":
+            return {"ok": False, "error": "Colab lip sync is available only for avatar-advice jobs"}
+        if job.get("status") not in {"preview_ready", "lipsync_failed"}:
+            return {"ok": False, "error": "only a completed, unpublished preview can be queued for lip sync"}
+        output_dir = character_video_store.job_output_dir(job_id)
+        if not (output_dir / "final.mp4").is_file():
+            return {"ok": False, "error": "preview video is missing"}
+        job.update({"status": "lipsync_queued", "lipsync_status": "queued", "error": "",
+                    "updated_at": time.time()})
+        character_video_store.save_jobs(jobs)
+        settings = character_video_store.load_colab_settings()
+        settings.setdefault("job_tokens", {}).pop(job_id, None)
+        character_video_store.save_colab_settings(settings)
+    character_video_store.append_log("Queued final avatar preview for MuseTalk processing in Colab.", job_id=job_id)
+    return {"ok": True, "message": "Queued. Use Run All in Studio Settings to start the Colab GPU worker."}
+
+
+@app.post("/api/character-videos/colab/worker/claim")
+def claim_character_video_colab_job(authorization: str = Header(default="")):
+    if not _colab_worker_authorized(authorization):
+        return JSONResponse({"ok": False, "error": "invalid Colab worker token"}, status_code=401)
+    with character_video_store.STORE_LOCK:
+        jobs = character_video_store.load_jobs()
+        settings = character_video_store.load_colab_settings()
+        claim = character_video_colab.claim_next_job(jobs, settings.setdefault("job_tokens", {}))
+        if not claim:
+            return {"ok": True, "job": None}
+        job = claim["job"]
+        character_video_store.save_jobs(jobs)
+        character_video_store.save_colab_settings(settings)
+    character_video_store.append_log("Colab worker claimed lip-sync task.", job_id=job["id"])
+    return {"ok": True, "job": {"id": job["id"],
+                                  "duration_seconds": job.get("preview_duration_seconds") or 0},
+            "task_token": claim["task_token"]}
+
+
+@app.post("/api/character-videos/colab/worker/log")
+def record_character_video_colab_worker_log(req: CharacterVideoColabLogIn,
+                                             authorization: str = Header(default="")):
+    if not _colab_worker_authorized(authorization):
+        return JSONResponse({"ok": False, "error": "invalid Colab worker token"}, status_code=401)
+    allowed_statuses = {"", "starting", "running", "ready", "processing", "idle", "error"}
+    if (len(req.message) > 1000 or req.level not in {"info", "success", "warning", "error"}
+            or req.status not in allowed_statuses):
+        return JSONResponse({"ok": False, "error": "invalid Colab log entry"}, status_code=400)
+    try:
+        entry = character_video_store.append_colab_log(req.message, req.level, req.job_id)
+    except character_video_store.StoreError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if req.status:
+        settings = character_video_store.load_colab_settings()
+        settings["runtime_status"] = req.status
+        settings["runtime_error"] = req.message[:500] if req.status == "error" else ""
+        character_video_store.save_colab_settings(settings)
+        if req.status == "idle" and settings.get("runtime_name"):
+            threading.Thread(target=_release_idle_colab_runtime,
+                             name="colab-idle-runtime-release", daemon=True).start()
+    return {"ok": True, "log": entry}
+
+
+@app.get("/api/character-videos/colab/worker/jobs/{job_id}/input")
+def download_character_video_colab_input(job_id: str,
+                                         x_lipsync_task_token: str = Header(default="")):
+    if not _colab_task_authorized(job_id, x_lipsync_task_token):
+        return JSONResponse({"ok": False, "error": "invalid or expired task token"}, status_code=401)
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") != "lipsync_processing":
+        return JSONResponse({"ok": False, "error": "lip-sync job is no longer active"}, status_code=404)
+    try:
+        path = character_video_store.job_output_dir(job_id) / "final.mp4"
+    except character_video_store.StoreError as exc:
+        return JSONResponse({"ok": False, "error": str(exc)}, status_code=404)
+    if not path.is_file():
+        return JSONResponse({"ok": False, "error": "preview video not found"}, status_code=404)
+    return FileResponse(path, media_type="video/mp4", filename="avatar_preview.mp4",
+                        headers={"Cache-Control": "private, no-store"})
+
+
+@app.post("/api/character-videos/colab/worker/jobs/{job_id}/failed")
+def fail_character_video_colab_job(job_id: str, req: CharacterVideoColabFailureIn,
+                                   x_lipsync_task_token: str = Header(default="")):
+    if not _colab_task_authorized(job_id, x_lipsync_task_token):
+        return JSONResponse({"ok": False, "error": "invalid or expired task token"}, status_code=401)
+    _record_colab_lipsync_failure(job_id, req.error)
+    return {"ok": True}
+
+
+def _validate_colab_lipsync_video(path, expected_duration):
+    expected = float(expected_duration or 0)
+    character_video_pipeline.verify_actual_motion(path, expected_duration=expected if expected > 0 else None)
+    ffprobe = shutil.which("ffprobe")
+    if not ffprobe:
+        sibling = Path(FFMPEG).with_name("ffprobe")
+        ffprobe = str(sibling) if sibling.is_file() else None
+    if not ffprobe:
+        raise RuntimeError("ffprobe is required to validate the returned audio/video streams")
+    result = subprocess.run(
+        [ffprobe, "-v", "error", "-show_entries", "stream=codec_type", "-of", "json", str(path)],
+        capture_output=True, text=True, timeout=30, check=True)
+    streams = json.loads(result.stdout).get("streams", [])
+    stream_types = {stream.get("codec_type") for stream in streams}
+    if not {"video", "audio"}.issubset(stream_types):
+        raise RuntimeError("returned MP4 must contain both video and lip-synced audio")
+    scan = content_safety.inspect_video_frames(path)
+    if not scan.get("safe"):
+        raise content_safety.ContentSafetyError("returned lip-synced video was flagged by the safety scan")
+    return scan
+
+
+@app.post("/api/character-videos/colab/worker/jobs/{job_id}/complete")
+def complete_character_video_colab_job(job_id: str, file: UploadFile = File(...),
+                                       x_lipsync_task_token: str = Header(default="")):
+    if not _colab_task_authorized(job_id, x_lipsync_task_token):
+        return JSONResponse({"ok": False, "error": "invalid or expired task token"}, status_code=401)
+    job = character_video_store.get_job(job_id)
+    if not job or job.get("status") != "lipsync_processing":
+        return JSONResponse({"ok": False, "error": "lip-sync job is no longer active"}, status_code=404)
+    if Path(file.filename or "").suffix.lower() != ".mp4":
+        _record_colab_lipsync_failure(job_id, "Colab must return an MP4 file")
+        return JSONResponse({"ok": False, "error": "Colab must return an MP4 file"}, status_code=400)
+    output_dir = character_video_store.job_output_dir(job_id)
+    temporary = output_dir / f".lipsync-{uuid.uuid4().hex}.mp4"
+    size = 0
+    header = b""
+    try:
+        with temporary.open("wb") as target:
+            while True:
+                chunk = file.file.read(8 * 1024 * 1024)
+                if not chunk:
+                    break
+                if not header:
+                    header = chunk[:64]
+                size += len(chunk)
+                if size > COLAB_MAX_UPLOAD_BYTES:
+                    raise ValueError("returned MP4 exceeds the 1 GiB upload limit")
+                target.write(chunk)
+        if size < 1024 or b"ftyp" not in header[:32]:
+            raise ValueError("returned file is not a valid MP4")
+        scan = _validate_colab_lipsync_video(temporary, job.get("preview_duration_seconds"))
+        final_path = output_dir / "final.mp4"
+        if not final_path.is_file():
+            raise ValueError("the original preview disappeared before lip-sync could be installed")
+        backup_path = output_dir / f"final.pre-lipsync-{uuid.uuid4().hex}.mp4"
+        os.replace(final_path, backup_path)
+        try:
+            os.replace(temporary, final_path)
+        except Exception:
+            os.replace(backup_path, final_path)
+            raise
+    except Exception as exc:
+        temporary.unlink(missing_ok=True)
+        message = str(exc)[:500]
+        _record_colab_lipsync_failure(job_id, message)
+        return JSONResponse({"ok": False, "error": message}, status_code=400)
+    settings = character_video_store.load_colab_settings()
+    settings.setdefault("job_tokens", {}).pop(job_id, None)
+    character_video_store.save_colab_settings(settings)
+    character_video_store.update_job(job_id, {
+        "status": "preview_ready", "lipsync_status": "completed", "error": "",
+        "lipsync_completed_at": time.time(), "updated_at": time.time(),
+        "preview_file": "final.mp4", "lipsync_safety_scan": scan,
+        "audio_disclaimer": "Narration is TTS-generated and was processed for avatar lip synchronization; review the face/voice alignment before publishing.",
+    })
+    character_video_store.append_log(
+        f"Colab lip-sync returned a validated video; nudity check passed for {scan['frame_count']} sampled frames.",
+        job_id=job_id)
+    refreshed = character_video_store.get_job(job_id)
+    profile = (refreshed or {}).get("profile_snapshot") or {}
+    if profile.get("auto_publish") is True:
+        if _validate_character_destination(profile):
+            character_video_store.update_job(job_id, {"status": "publishing"})
+            _execute_character_video_publish(job_id)
+        else:
+            character_video_store.append_log(
+                "Auto-publish is enabled but the destination is no longer connected; lip-synced preview awaits review.",
+                job_id=job_id)
+    return {"ok": True, "message": "Lip-synced preview installed; the configured review/publishing flow can continue."}
 
 
 CHARACTER_VIDEO_QUEUE = thread_queue.Queue()
@@ -4190,10 +6248,16 @@ def _enqueue_daily_character_video_jobs(now=None):
     jobs = character_video_store.list_jobs()
     settings = character_video_store.load_provider_settings()
     queued = 0
-    if not settings.get("openrouter_api_key") or not settings.get("selected_model_id"):
-        return queued
     for profile in character_video_store.list_profiles():
         if profile.get("auto_generate") is not True:
+            continue
+        uses_uploaded_clips = (profile.get("content_mode") == "avatar_advice"
+                               and profile.get("visual_source") == "uploaded_clips")
+        if uses_uploaded_clips:
+            if not any(reference.get("kind") == "video" and reference.get("authorized") is True
+                       for reference in profile.get("references", [])):
+                continue
+        elif not _character_video_role_keys(settings, "video") or not settings.get("selected_model_id"):
             continue
         made_today = sum(1 for job in jobs
                          if job.get("profile_id") == profile.get("id")
@@ -4243,11 +6307,12 @@ def _run_character_video_job(job_id):
     total = int(job.get("total_scene_count") or 0)
     if not total or len(scene_plan) != total:
         raise character_video_pipeline.StoryPlanError("complete the saved scene plan before generating video")
+    uses_uploaded_clips = (profile.get("content_mode") == "avatar_advice"
+                           and profile.get("visual_source") == "uploaded_clips")
     settings = character_video_store.load_provider_settings()
-    model, capabilities, _resolution = character_video_pipeline.discover_selected_video_model(profile, settings)
-    reference_urls = _character_video_reference_urls(profile, settings)
-    for scene in scene_plan:
-        character_video_pipeline._scene_reference_inputs(scene, reference_urls, capabilities)
+    model, capabilities = _preflight_character_video_job(job)
+    reference_urls = {} if uses_uploaded_clips else _character_video_reference_urls(
+        profile, character_video_store.load_provider_settings())
 
     output_dir = character_video_store.job_output_dir(job_id)
     job = character_video_store.update_job(job_id, {
@@ -4303,7 +6368,8 @@ def _run_character_video_job(job_id):
                 _character_video_scene_checkpoint(job_id, index, {
                     "status": "queued", "progress": 0, "error": ""})
 
-        if (previous.get("status") == "submitting" and not previous.get("provider_job_id")
+        if (not uses_uploaded_clips and previous.get("status") == "submitting"
+                and not previous.get("provider_job_id")
                 and not scene_video.is_file()):
             message = "Worker stopped while a provider submission was in progress; provider may have accepted it. Check provider activity before retrying."
             _character_video_scene_checkpoint(job_id, index, {
@@ -4313,36 +6379,55 @@ def _run_character_video_job(job_id):
             return
 
         try:
-            provider_job_id = str(previous.get("provider_job_id") or "")
-            reference_urls = _character_video_reference_urls(profile, settings)
-            if not scene_video.is_file():
-                character_video_pipeline._scene_reference_inputs(scene, reference_urls, capabilities)
-            if not provider_job_id and not scene_video.is_file():
+            if uses_uploaded_clips:
+                reference = character_video_pipeline.select_uploaded_movement_reference(
+                    profile, scene, index)
+                source_video = character_video_store.reference_path(profile["id"], reference["id"])
+                if not source_video:
+                    raise character_video_pipeline.StoryPlanError(
+                        f"avatar movement video is missing: {reference.get('filename', 'unknown file')}")
+                motion = character_video_pipeline.verify_actual_motion(source_video)
                 _character_video_scene_checkpoint(job_id, index, {
-                    "status": "submitting", "attempt": int(previous.get("attempt", 0)) + 1,
+                    "status": "normalizing", "attempt": int(previous.get("attempt", 0)) + 1,
+                    "provider_model": f"uploaded movement: {reference.get('movement_type', 'other')}",
                     "error": ""})
-            if scene_video.is_file() and scene_video.stat().st_size:
-                motion = character_video_pipeline.verify_actual_motion(
-                    scene_video, expected_duration=scene["duration_seconds"])
-                generation = {"path": str(scene_video), "provider_job_id": provider_job_id,
-                              "provider_model": model["id"], "provider_usage_cost": previous.get("provider_usage_cost"),
+                character_video_pipeline.normalize_scene_video(
+                    source_video, normalized_video, profile["aspect_ratio"],
+                    scene["duration_seconds"], loop_input=True)
+                generation = {"path": str(source_video), "provider_job_id": "",
+                              "provider_model": f"uploaded movement: {reference.get('movement_type', 'other')}",
                               "motion_check": motion}
             else:
-                generation = character_video_pipeline.generate_scene_video(
-                    profile, scene, model, capabilities, settings, reference_urls, scene_video,
-                    existing_provider_job_id=provider_job_id,
-                    checkpoint=lambda state, scene_index=index: _character_video_scene_checkpoint(
-                        job_id, scene_index, state),
-                    canceled=lambda current_job_id=job_id: _character_video_job_canceled(current_job_id))
-            _character_video_scene_checkpoint(job_id, index, {
-                "status": "normalizing", "provider_job_id": generation.get("provider_job_id"),
-                "provider_model": generation.get("provider_model"),
-                "provider_usage_cost": generation.get("provider_usage_cost"),
-                "motion_check": generation.get("motion_check"), "error": ""})
-            if _character_video_job_canceled(job_id):
-                return
-            character_video_pipeline.normalize_scene_video(
-                scene_video, normalized_video, profile["aspect_ratio"], scene["duration_seconds"])
+                provider_job_id = str(previous.get("provider_job_id") or "")
+                if not scene_video.is_file():
+                    character_video_pipeline._scene_reference_inputs(scene, reference_urls, capabilities)
+                if not provider_job_id and not scene_video.is_file():
+                    _character_video_scene_checkpoint(job_id, index, {
+                        "status": "submitting", "attempt": int(previous.get("attempt", 0)) + 1,
+                        "error": ""})
+                if scene_video.is_file() and scene_video.stat().st_size:
+                    motion = character_video_pipeline.verify_actual_motion(
+                        scene_video, expected_duration=scene["duration_seconds"])
+                    generation = {"path": str(scene_video), "provider_job_id": provider_job_id,
+                                  "provider_model": model["id"],
+                                  "provider_usage_cost": previous.get("provider_usage_cost"),
+                                  "motion_check": motion}
+                else:
+                    generation = character_video_pipeline.generate_scene_video(
+                        profile, scene, model, capabilities, settings, reference_urls, scene_video,
+                        existing_provider_job_id=provider_job_id,
+                        checkpoint=lambda state, scene_index=index: _character_video_scene_checkpoint(
+                            job_id, scene_index, state),
+                        canceled=lambda current_job_id=job_id: _character_video_job_canceled(current_job_id))
+                _character_video_scene_checkpoint(job_id, index, {
+                    "status": "normalizing", "provider_job_id": generation.get("provider_job_id"),
+                    "provider_model": generation.get("provider_model"),
+                    "provider_usage_cost": generation.get("provider_usage_cost"),
+                    "motion_check": generation.get("motion_check"), "error": ""})
+                if _character_video_job_canceled(job_id):
+                    return
+                character_video_pipeline.normalize_scene_video(
+                    scene_video, normalized_video, profile["aspect_ratio"], scene["duration_seconds"])
             _character_video_scene_checkpoint(job_id, index, {"status": "voiceover", "progress": 92})
             audio = character_video_pipeline.add_scene_voiceover(
                 normalized_video, scene, profile, final_scene)
@@ -4399,16 +6484,45 @@ def _run_character_video_job(job_id):
                    for index in range(1, total + 1)]
     final_video = output_dir / "final.mp4"
     character_video_pipeline.assemble_scene_videos(scene_paths, final_video)
+    words_by_scene = [character_video_pipeline.shorts_pipeline.load_json(
+        (output_dir / progress_by_scene[index]["asset_file"]).with_suffix(".words.json"), [])
+        for index in range(1, total + 1)]
+    captioned_video = output_dir / "final-captioned.mp4"
+    character_video_pipeline.burn_scene_captions(
+        final_video, words_by_scene, scene_plan, captioned_video,
+        aspect_ratio=profile.get("aspect_ratio", "9:16"))
+    os.replace(captioned_video, final_video)
+    try:
+        scan = content_safety.inspect_video_frames(final_video)
+    except content_safety.ContentSafetyError as exc:
+        character_video_store.append_log(f"nudity check failed for final preview: {str(exc)[:300]}.", job_id=job_id)
+        raise
+    character_video_store.append_log(
+        f"nudity check {'passed' if scan['safe'] else 'flagged'} for {scan['frame_count']} sampled preview frames.",
+        job_id=job_id)
+    if not scan["safe"]:
+        raise content_safety.ContentSafetyError("final preview blocked because sampled frames contain nudity")
+    use_colab_lipsync = (profile.get("content_mode") == "avatar_advice"
+                         and profile.get("use_colab_lipsync") is True)
     job = character_video_store.update_job(job_id, {
-        "status": "preview_ready", "error": "", "progress_percent": 100,
+        "status": "lipsync_queued" if use_colab_lipsync else "preview_ready",
+        "lipsync_status": "queued" if use_colab_lipsync else "",
+        "error": "", "progress_percent": 100,
         "assembly_progress": 100, "preview_file": final_video.name,
         "preview_duration_seconds": sum(int(scene["duration_seconds"]) for scene in scene_plan),
-        "audio_disclaimer": "Narration uses one selected TTS voice as a voiceover; it is not character-specific voice cloning or lip-synced.",
+        "audio_disclaimer": ("Narration is TTS-generated; this preview is waiting for MuseTalk lip synchronization in Colab."
+                             if use_colab_lipsync else
+                             "Narration uses one selected TTS voice as a voiceover; it is not character-specific voice cloning or lip-synced."),
     })
-    character_video_store.append_log(
-        f"Assembled review preview ({job['preview_duration_seconds']} seconds). Explicit approval is required before publishing.",
-        job_id=job_id)
-    if profile.get("auto_publish") is True:
+    if use_colab_lipsync:
+        character_video_store.append_log(
+            f"Assembled preview ({job['preview_duration_seconds']} seconds) and queued it for Colab lip synchronization; publishing is paused until return.",
+            job_id=job_id)
+    else:
+        character_video_store.append_log(
+            f"Assembled review preview ({job['preview_duration_seconds']} seconds). Explicit approval is required before publishing.",
+            job_id=job_id)
+    if profile.get("auto_publish") is True and not use_colab_lipsync:
         if _validate_character_destination(profile):
             character_video_store.update_job(job_id, {"status": "publishing"})
             character_video_store.append_log(
@@ -4430,6 +6544,13 @@ def _preflight_character_video_job(job):
     total = int(job.get("total_scene_count") or 0)
     if not total or len(scene_plan) != total:
         raise character_video_pipeline.StoryPlanError("all scene plans must be completed before generation")
+    uses_uploaded_clips = (profile.get("content_mode") == "avatar_advice"
+                           and profile.get("visual_source") == "uploaded_clips")
+    if uses_uploaded_clips:
+        character_video_pipeline.validate_uploaded_movement_clips(profile)
+        return None, {}
+    model, capabilities, _resolution = character_video_pipeline.discover_selected_video_model(profile, settings)
+    reference_urls = _character_video_reference_urls(profile, settings)
     for scene in scene_plan:
         character_video_pipeline._scene_reference_inputs(scene, reference_urls, capabilities)
     return model, capabilities
@@ -4449,7 +6570,8 @@ def start_character_video_generation(job_id: str):
         return {"ok": False, "error": str(exc)}
     if not _enqueue_character_video_job(job_id):
         return {"ok": False, "error": "job is already queued or canceled"}
-    character_video_store.append_log(f"Queued character-video job with model {model['id']}.", job_id=job_id)
+    model_label = model["id"] if model else "uploaded avatar movement clips"
+    character_video_store.append_log(f"Queued character-video job using {model_label}.", job_id=job_id)
     return {"ok": True, "message": "Queued in the separate character-video worker.",
             "job": character_video_store.get_job(job_id)}
 
@@ -4481,7 +6603,9 @@ def retry_character_video_scene(job_id: str, scene_index: int, req: CharacterVid
 @app.get("/api/character-videos/jobs/{job_id}/preview")
 def character_video_preview(job_id: str):
     job = character_video_store.get_job(job_id)
-    if not job or job.get("status") not in {"preview_ready", "approved", "publishing", "published", "publish_unknown"}:
+    if not job or job.get("status") not in {"preview_ready", "approved", "publishing", "published",
+                                             "publish_unknown", "lipsync_queued", "lipsync_processing",
+                                             "lipsync_failed"}:
         return JSONResponse({"ok": False, "error": "approved review preview is not ready"}, status_code=404)
     try:
         output_dir = character_video_store.job_output_dir(job_id)
@@ -4821,6 +6945,9 @@ def delete_character_video_job(job_id: str):
     except character_video_store.StoreError as exc:
         return {"ok": False, "error": str(exc)}
     if deleted:
+        settings = character_video_store.load_colab_settings()
+        settings.setdefault("job_tokens", {}).pop(job_id, None)
+        character_video_store.save_colab_settings(settings)
         character_video_store.append_log("Deleted saved draft/job.", job_id=job_id)
     return {"ok": deleted, "error": "job not found" if not deleted else ""}
 

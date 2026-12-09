@@ -99,20 +99,19 @@ class ContentSafetyTests(unittest.TestCase):
                 if Path(path).name == "metadata.json":
                     return {"title": "Test", "tags": []}
                 return default
+            unsafe = {"status": "unsafe", "image_count": 1, "frame_count": 2, "error": "",
+                      "findings": [{"image": "img_0.png", "label": "FEMALE_BREAST_EXPOSED"}]}
 
             with mock.patch.object(server, "UPLOADS_FILE", Path(temp_dir) / "uploads.json"), \
                  mock.patch.object(server, "cfg", return_value={"upload_mode": "channel-1"}), \
                  mock.patch.object(server, "get_channel", return_value={"youtube": True, "name": "Channel"}), \
                  mock.patch.object(server, "load_json", side_effect=read_json), \
-                 mock.patch.object(server.content_safety, "inspect_scene_images", return_value={
-                     "safe": False,
-                     "findings": [{"image": "img_0.png", "label": "FEMALE_BREAST_EXPOSED"}],
-                 }), \
+                 mock.patch.object(server, "_scan_visual_safety", return_value=unsafe), \
                  mock.patch.object(server, "notify_failure") as notify:
                 result = server.upload_one(run_dir)
 
         self.assertEqual(result, "failed")
-        self.assertIn("nudity detected", server.S.last_upload_error)
+        self.assertIn("upload blocked by visual safety status unsafe", server.S.last_upload_error)
         notify.assert_called_once()
 
     def test_upload_logs_successful_nudity_check(self):

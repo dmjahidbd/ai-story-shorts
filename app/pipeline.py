@@ -32,6 +32,7 @@ from nvidia_api import DEFAULT_NVIDIA_IMAGE_MODEL, DEFAULT_NVIDIA_MODEL, generat
 from freemodel_api import (DEFAULT_FREEMODEL_MODEL,
                            chat_completion as freemodel_chat_completion)
 import content_safety
+import key_registry
 
 
 def _fix_path():
@@ -237,17 +238,19 @@ DEFAULT_IMAGE_MODELS = {"gemini": "gemini-3.1-flash-image", "openai": "gpt-image
                         "pollinations": "flux", "nvidia": DEFAULT_NVIDIA_IMAGE_MODEL}
 
 
-def provider_keys(provider):
+def provider_keys(provider, purpose=None):
     """API keys for a provider from keys.json (entries without "provider" are
-    Gemini keys, for compatibility). GEMINI_KEYS env still overrides Gemini."""
+    Gemini keys, for compatibility). Dedicated-purpose keys are isolated from
+    other roles; legacy/general keys remain compatible. GEMINI_KEYS overrides Gemini."""
     if provider == "gemini" and os.environ.get("GEMINI_KEYS"):
         return [k.strip() for k in os.environ["GEMINI_KEYS"].split(",") if k.strip()]
     try:
         entries = json.loads(KEYS_FILE.read_text())
     except Exception:
         entries = []
-    return [e["key"] for e in entries
-            if e.get("key") and e.get("provider", "gemini") == provider]
+    return [entry["key"] for entry in entries
+            if entry.get("key") and entry.get("provider", "gemini") == provider
+            and (purpose is None or key_registry.key_matches_role(entry, provider, purpose))]
 
 
 # ---------------------------------------------------------------- utilities
@@ -306,12 +309,12 @@ def record_usage(model, key_idx, ok, error="", provider="gemini"):
         pass
 
 
-def gemini_generate(model, payload):
+def gemini_generate(model, payload, purpose="script"):
     """Call Gemini with every saved key in turn: any key-level failure (invalid
     key, quota, permission, server error) moves on to the next key."""
     global _last_good_key_idx
     url = f"{GEMINI_BASE}/{model}:generateContent"
-    keys = provider_keys("gemini")
+    keys = provider_keys("gemini", purpose)
     if not keys:
         raise RuntimeError("no Gemini API key added")
     order = list(range(len(keys)))
@@ -592,7 +595,7 @@ def _repair_json(json_str):
 
 def openai_json(cfg, prompt, system=None):
     """OpenAI Chat Completions (JSON mode), rotating through saved keys."""
-    keys = provider_keys("openai")
+    keys = provider_keys("openai", "script")
     if not keys:
         raise RuntimeError("no OpenAI API key added")
     model = cfg.get("script_models", {}).get("openai") or DEFAULT_MODELS["openai"]
@@ -624,7 +627,7 @@ def openai_json(cfg, prompt, system=None):
 
 def freemodel_json(cfg, prompt, system=None):
     """FreeModel OpenAI-compatible chat completions, rotating saved keys."""
-    keys = provider_keys("freemodel")
+    keys = provider_keys("freemodel", "script")
     if not keys:
         raise RuntimeError("no FreeModel API key added")
     model = cfg.get("script_models", {}).get("freemodel") or DEFAULT_MODELS["freemodel"]
@@ -649,7 +652,7 @@ def anthropic_json(cfg, prompt, system=None):
     import claude_provider
     model = cfg.get("script_models", {}).get("anthropic") or DEFAULT_MODELS["anthropic"]
     return claude_provider.generate_json(
-        provider_keys("anthropic"), prompt, system, model,
+        provider_keys("anthropic", "script"), prompt, system, model,
         on_result=lambda i, ok, err: record_usage(model, i, ok, err, "anthropic"))
 
 
@@ -680,7 +683,8 @@ def compat_json(provider, cfg, prompt, system=None):
     For Pollinations, rotate through multiple models to avoid per-model rate limits."""
     global _openrouter_model_idx, _pollinations_last_call, _pollinations_model_idx
 
-    keys = provider_keys(provider)
+    configured_keys = (cfg.get("provider_key_overrides") or {}).get(provider)
+    keys = list(configured_keys) if configured_keys is not None else provider_keys(provider, "script")
     if not keys and provider not in KEYLESS_SCRIPT:
         raise RuntimeError(f"no {provider} key added")
     # For keyless providers, if keys ARE available, prefer them (higher rate limits)
@@ -796,7 +800,8 @@ def llm_json(cfg, prompt, system=None, check=None):
     order = [primary]
     if cfg.get("script_fallback", True):
         # Providers with keys (excluding keyless ones)
-        order += [p for p in SCRIPT_PROVIDERS if p != primary and p not in KEYLESS_SCRIPT and provider_keys(p)]
+        order += [p for p in SCRIPT_PROVIDERS if p != primary and p not in KEYLESS_SCRIPT
+                  and provider_keys(p, "script")]
         # OpenRouter free models — always try before Pollinations (more reliable JSON)
         if "openrouter" not in order:
             order.append("openrouter")
@@ -849,7 +854,7 @@ def pexels_image(query, out_path):
     """Vertical stock photo from Pexels (needs a free Pexels key in the panel)."""
     import urllib.parse
     import random as _random
-    keys = provider_keys("pexels")
+    keys = provider_keys("pexels", "image")
     if not keys:
         raise RuntimeError("no Pexels key")
     url = ("https://api.pexels.com/v1/search?query="
@@ -899,7 +904,7 @@ def stock_image(query, out_path):
         pexels_image(query, out_path)
         return "pexels"
     except Exception as e:
-        if provider_keys("pexels"):
+        if provider_keys("pexels", "image"):
             print(f"      pexels failed ({e}); trying openverse")
     words = query.split()
     for q in dict.fromkeys([query, " ".join(words[:2]), words[0] if words else query]):
@@ -927,7 +932,7 @@ def pollinations_image(prompt, out_path, cfg):
     q = urllib.parse.quote(f"{prompt}, {style}", safe="")
     params = (f"width=1080&height=1920&nologo=true&model={urllib.parse.quote(model)}"
               f"&seed={_random.randint(1, 10**6)}")
-    keys = provider_keys("pollinations")
+    keys = provider_keys("pollinations", "image")
     if keys:
         url, headers = f"https://gen.pollinations.ai/image/{q}?{params}", [f"Authorization: Bearer {keys[0]}"]
     else:
@@ -975,7 +980,7 @@ def gemini_image(prompt, out_path, cfg):
             data = gemini_generate(model, {
                 "contents": [{"parts": [{"text": f"{prompt}. {IMAGE_STYLE}"}]}],
                 "generationConfig": {"responseModalities": ["IMAGE"],
-                                     "imageConfig": {"aspectRatio": "9:16"}}})
+                                     "imageConfig": {"aspectRatio": "9:16"}}}, purpose="image")
             for part in data["candidates"][0]["content"]["parts"]:
                 inline = part.get("inlineData") or part.get("inline_data")
                 if inline and inline.get("data"):
@@ -995,7 +1000,7 @@ def gemini_image(prompt, out_path, cfg):
 
 def openai_image(prompt, out_path, cfg):
     """OpenAI image generation (portrait 1024x1536), rotating through saved keys."""
-    keys = provider_keys("openai")
+    keys = provider_keys("openai", "image")
     if not keys:
         raise RuntimeError("no OpenAI API key added")
     model = cfg.get("image_models", {}).get("openai") or DEFAULT_IMAGE_MODELS["openai"]
@@ -1032,7 +1037,7 @@ def nvidia_image(prompt, out_path, cfg):
     from io import BytesIO
     from PIL import Image
 
-    keys = provider_keys("nvidia")
+    keys = provider_keys("nvidia", "image")
     if not keys:
         raise RuntimeError("no NVIDIA API key added")
     image_models = cfg.get("image_models", {})
@@ -1568,17 +1573,100 @@ def main():
     existing_metadata = load_json(out_dir / "metadata.json", {})
     if (_valid_video(final_mp4) and isinstance(existing_metadata, dict)
             and existing_metadata.get("title") and existing_metadata.get("duration_sec")):
-        print("      nudity check: verifying existing video scene images before reuse ...")
-        existing_safety = content_safety.inspect_scene_images(
-            out_dir, expected_count=existing_metadata.get("scene_count"))
-        if existing_safety["safe"]:
-            print(f"      nudity check passed: {existing_safety['image_count']} scene images scanned")
+        print("      nudity check: verifying existing video images and sampled frames before reuse ...")
+        try:
+            existing_safety = content_safety.inspect_scene_images(
+                out_dir, expected_count=existing_metadata.get("scene_count"))
+            existing_video_safety = (content_safety.inspect_video_frames(final_mp4, sample_count=24)
+                                     if existing_safety["safe"] else {"safe": True, "frame_count": 0})
+        except content_safety.ContentSafetyError as exc:
+            existing_metadata["visual_safety_check"] = {
+                "scanner": "NudeNet", "status": "not_checked", "error": str(exc)[:500]}
+            save_json(out_dir / "metadata.json", existing_metadata)
+            save_json(out_dir / "safety_review.json", {
+                "status": "not_checked", "checked_at": time.time(), "findings": [],
+                "checked_images": 0, "checked_frames": 0, "error": str(exc)[:500],
+                "replaced_images": [],
+            })
+            raise
+        if existing_safety["safe"] and existing_video_safety["safe"]:
+            print(f"      nudity check passed: {existing_safety['image_count']} scene images and "
+                  f"{existing_video_safety['frame_count']} sampled frames")
+            existing_metadata["visual_safety_check"] = {
+                "scanner": "NudeNet", "checked_images": existing_safety["image_count"],
+                "checked_frames": existing_video_safety["frame_count"], "status": "passed", "error": ""}
+            save_json(out_dir / "metadata.json", existing_metadata)
+            save_json(out_dir / "safety_review.json", {
+                "status": "passed", "checked_at": time.time(),
+                "checked_images": existing_safety["image_count"],
+                "checked_frames": existing_video_safety["frame_count"],
+                "findings": [], "error": "", "replaced_images": [],
+            })
             run_state["completed"] = True
             _save_run_state(run_state_path, run_state, "complete")
             print(f"ALREADY_DONE: {final_mp4}")
             return
-        print(f"      stored video has unsafe scene images; replacing them before reuse: "
-              f"{existing_safety['findings']}")
+        if not existing_safety["safe"]:
+            existing_findings = list(existing_safety.get("findings") or [])
+        else:
+            try:
+                existing_findings = content_safety.map_video_findings_to_scenes(
+                    existing_video_safety, existing_metadata.get("scene_count") or existing_safety["image_count"])
+            except content_safety.ContentSafetyError as exc:
+                existing_metadata["visual_safety_check"] = {
+                    "scanner": "NudeNet", "status": "not_checked", "error": str(exc)[:500]}
+                save_json(out_dir / "metadata.json", existing_metadata)
+                save_json(out_dir / "safety_review.json", {
+                    "status": "not_checked", "checked_at": time.time(), "findings": [],
+                    "checked_images": existing_safety["image_count"],
+                    "checked_frames": existing_video_safety.get("frame_count", 0),
+                    "error": str(exc)[:500], "replaced_images": [],
+                })
+                raise
+        for finding in existing_findings:
+            match = re.fullmatch(r"img_(\d+)\.png", str(finding.get("image") or ""))
+            if not match:
+                continue
+            index = int(match.group(1))
+            image_path = out_dir / f"img_{index}.png"
+            placeholder_image(image_path, seed=index)
+            replacement = content_safety.inspect_image(image_path)
+            if not replacement["safe"]:
+                existing_metadata["visual_safety_check"] = {
+                    "scanner": "NudeNet", "status": "unsafe",
+                    "error": f"Neutral replacement for scene {index + 1} did not pass the scanner."}
+                save_json(out_dir / "metadata.json", existing_metadata)
+                save_json(out_dir / "safety_review.json", {
+                    "status": "unsafe", "checked_at": time.time(), "findings": existing_findings,
+                    "checked_images": existing_safety["image_count"],
+                    "checked_frames": existing_video_safety.get("frame_count", 0),
+                    "error": existing_metadata["visual_safety_check"]["error"],
+                    "replaced_images": [],
+                })
+                raise content_safety.ContentSafetyError(
+                    f"neutral replacement for unsafe scene {index + 1} did not pass the scanner")
+            existing_metadata.setdefault("image_sources", ["cached"] * int(existing_metadata.get("scene_count") or 1))
+            if len(existing_metadata["image_sources"]) > index:
+                existing_metadata["image_sources"][index] = "safety-placeholder"
+            (out_dir / f"scene_{index}.mp4").unlink(missing_ok=True)
+        (out_dir / "video_noaudio.mp4").unlink(missing_ok=True)
+        final_mp4.unlink(missing_ok=True)
+        run_state["image_sources"] = existing_metadata.get("image_sources", [])
+        run_state["completed"] = False
+        _save_run_state(run_state_path, run_state, "images")
+        existing_metadata["visual_safety_check"] = {
+            "scanner": "NudeNet", "status": "repairing",
+            "checked_images": existing_safety["image_count"],
+            "checked_frames": existing_video_safety.get("frame_count", 0),
+        }
+        save_json(out_dir / "metadata.json", existing_metadata)
+        save_json(out_dir / "safety_review.json", {
+            "status": "repairing", "checked_at": time.time(), "findings": existing_findings,
+            "checked_images": existing_safety["image_count"],
+            "checked_frames": existing_video_safety.get("frame_count", 0),
+            "error": "Rebuilding unsafe existing output once.",
+            "replaced_images": [finding["image"] for finding in existing_findings],
+        })
 
     # Apply custom scene count override (for batch jobs with long videos)
     if args.scenes > 0:
@@ -1593,7 +1681,7 @@ def main():
 
     # fail fast (before spending API quota) if there's no way to burn captions
     import render_backends
-    render_order = render_backends.backend_order(cfg, FFMPEG, provider_keys("rendi"))
+    render_order = render_backends.backend_order(cfg, FFMPEG, provider_keys("rendi", "render"))
     if not render_order:
         raise SystemExit(f"ffmpeg at {FFMPEG} can't burn captions (no libass) and no other renderer "
                          "is set up. Either run  brew install ffmpeg-full , or add a Rendi key / "
@@ -1785,23 +1873,12 @@ def main():
     if not _valid_video(final_mp4):
         final_mp4.unlink(missing_ok=True)
         render_used = render_backends.render_final(
-            cfg, FFMPEG, provider_keys("rendi"), silent_video, full_audio, ass_file, final_mp4,
+            cfg, FFMPEG, provider_keys("rendi", "render"), silent_video, full_audio, ass_file, final_mp4,
             tag=out_dir.name, watermark_text=channel.get("watermark_text") if channel else None)
         run_state["rendered_with"] = render_used
     else:
         render_used = run_state.get("rendered_with", "cached")
     print(f"      final render done ({render_used})")
-
-    print(f"      nudity check: final verification of {num_scenes} scene images ...")
-    final_safety = content_safety.inspect_scene_images(out_dir, expected_count=num_scenes)
-    if not final_safety["safe"]:
-        print(f"      nudity check failed: {final_safety['findings']}")
-        raise content_safety.ContentSafetyError(
-            f"final video was blocked by the nudity check: {final_safety['findings']}")
-    print(f"      nudity check passed: {final_safety['image_count']} scene images scanned")
-
-    write_progress(cid, "metadata", "Writing metadata...")
-    print("[6/6] writing metadata ...")
     metadata = {
         "title": script["title"],
         "description": script["description"],
@@ -1819,13 +1896,151 @@ def main():
         "image_sources": image_sources,
         "visual_safety_check": {
             "scanner": "NudeNet",
-            "checked_images": final_safety["image_count"],
-            "status": "passed",
+            "checked_images": 0,
+            "checked_frames": 0,
+            "status": "scanning",
         },
         "rendered_with": render_used,
         "music": music_used,
     }
     save_json(out_dir / "metadata.json", metadata)
+
+    def _write_safety_state(status, *, image_count=0, frame_count=0, findings=None, error="", replaced=None):
+        review = {
+            "status": status,
+            "checked_at": time.time(),
+            "checked_images": image_count,
+            "checked_frames": frame_count,
+            "findings": findings or [],
+            "error": str(error or "")[:500],
+            "replaced_images": replaced or [],
+        }
+        metadata["visual_safety_check"] = {
+            "scanner": "NudeNet", "checked_images": image_count,
+            "checked_frames": frame_count, "status": status,
+            "error": str(error or "")[:500],
+        }
+        metadata["image_sources"] = list(image_sources)
+        metadata["duration_sec"] = round(ffprobe_duration(final_mp4), 1) if _valid_video(final_mp4) else 0
+        save_json(out_dir / "metadata.json", metadata)
+        save_json(out_dir / "safety_review.json", review)
+
+    frame_sample_count = max(12, min(48, num_scenes * 2))
+    replaced_scene_images = []
+    print(f"      nudity check: final verification of {num_scenes} scene images ...")
+    try:
+        final_safety = content_safety.inspect_scene_images(out_dir, expected_count=num_scenes)
+    except content_safety.ContentSafetyError as exc:
+        _write_safety_state("not_checked", error=str(exc))
+        raise
+    unsafe_scene_findings = list(final_safety.get("findings") or [])
+    if not final_safety["safe"]:
+        print(f"      nudity check flagged source scene image(s): {unsafe_scene_findings}")
+    else:
+        print(f"      nudity check passed: {final_safety['image_count']} scene images scanned")
+
+    unsafe_video_findings = []
+    initial_video_safety = {"safe": True, "frame_count": 0, "findings": []}
+    if final_safety["safe"]:
+        _write_safety_state("scanning", image_count=final_safety["image_count"])
+        print(f"      nudity check: sampling {frame_sample_count} frames from final MP4 ...")
+        try:
+            initial_video_safety = content_safety.inspect_video_frames(
+                final_mp4, sample_count=frame_sample_count)
+        except content_safety.ContentSafetyError as exc:
+            _write_safety_state("not_checked", image_count=final_safety["image_count"], error=str(exc))
+            raise
+        if not initial_video_safety["safe"]:
+            try:
+                unsafe_video_findings = content_safety.map_video_findings_to_scenes(
+                    initial_video_safety, num_scenes)
+            except content_safety.ContentSafetyError as exc:
+                _write_safety_state("not_checked", image_count=final_safety["image_count"],
+                                    frame_count=initial_video_safety.get("frame_count", 0), error=str(exc))
+                raise
+
+    if unsafe_scene_findings or unsafe_video_findings:
+        if unsafe_video_findings:
+            unsafe_scene_findings.extend(unsafe_video_findings)
+        scene_indices = set()
+        for finding in unsafe_scene_findings:
+            image_name = str(finding.get("image") or "")
+            match = re.fullmatch(r"img_(\d+)\.png", image_name)
+            if not match:
+                _write_safety_state("unsafe", image_count=final_safety.get("image_count", 0),
+                                    frame_count=initial_video_safety.get("frame_count", 0),
+                                    findings=unsafe_scene_findings,
+                                    error="A flagged result could not be matched to a source scene.")
+                raise content_safety.ContentSafetyError("unsafe video frame could not be matched to a source scene")
+            scene_indices.add(int(match.group(1)))
+        _write_safety_state("repairing", image_count=final_safety.get("image_count", 0),
+                            frame_count=initial_video_safety.get("frame_count", 0),
+                            findings=unsafe_scene_findings)
+        print(f"      nudity check flagged rendered output; replacing scenes {sorted(scene_indices)} and rebuilding once")
+        for index in sorted(scene_indices):
+            image_path = out_dir / f"img_{index}.png"
+            placeholder_image(image_path, seed=index)
+            replacement = content_safety.inspect_image(image_path)
+            if not replacement["safe"]:
+                _write_safety_state("unsafe", image_count=final_safety.get("image_count", 0),
+                                    frame_count=initial_video_safety.get("frame_count", 0),
+                                    findings=unsafe_scene_findings,
+                                    error=f"Neutral replacement for scene {index + 1} did not pass the scanner.",
+                                    replaced=replaced_scene_images)
+                raise content_safety.ContentSafetyError(
+                    f"neutral replacement for unsafe scene {index + 1} did not pass the scanner")
+            image_sources[index] = "safety-placeholder"
+            replaced_scene_images.append(image_path.name)
+            scene_path = out_dir / f"scene_{index}.mp4"
+            scene_path.unlink(missing_ok=True)
+            _, scene_vids[index] = _gen_scene_video(
+                index, image_path, slots[index] + (xfade if index < n - 1 else 0))
+        run_state["image_sources"] = image_sources
+        _save_run_state(run_state_path, run_state, "video")
+        silent_video.unlink(missing_ok=True)
+        join_scenes(scene_vids, slots, xfade, silent_video, vcfg["fps"], vcfg.get("transition", "fade"))
+        final_mp4.unlink(missing_ok=True)
+        render_used = render_backends.render_final(
+            cfg, FFMPEG, provider_keys("rendi", "render"), silent_video, full_audio, ass_file, final_mp4,
+            tag=out_dir.name, watermark_text=channel.get("watermark_text") if channel else None)
+        run_state["rendered_with"] = render_used
+        metadata["rendered_with"] = render_used
+        print(f"      automatic safety rebuild done ({render_used}); rescanning output")
+        try:
+            final_safety = content_safety.inspect_scene_images(out_dir, expected_count=num_scenes)
+            final_video_safety = content_safety.inspect_video_frames(final_mp4, sample_count=frame_sample_count)
+        except content_safety.ContentSafetyError as exc:
+            _write_safety_state("not_checked", image_count=final_safety.get("image_count", 0),
+                                frame_count=initial_video_safety.get("frame_count", 0),
+                                error=str(exc), replaced=replaced_scene_images)
+            raise
+        if not final_safety["safe"] or not final_video_safety["safe"]:
+            failed_findings = list(final_safety.get("findings") or [])
+            if not final_video_safety["safe"]:
+                try:
+                    failed_findings.extend(content_safety.map_video_findings_to_scenes(
+                        final_video_safety, num_scenes))
+                except content_safety.ContentSafetyError:
+                    failed_findings.extend(final_video_safety.get("findings") or [])
+            _write_safety_state("unsafe", image_count=final_safety.get("image_count", 0),
+                                frame_count=final_video_safety.get("frame_count", 0),
+                                findings=failed_findings,
+                                error="One automatic neutral-image rebuild was attempted; manual review/edit is required.",
+                                replaced=replaced_scene_images)
+            raise content_safety.ContentSafetyError(
+                f"video remains unsafe after automatic scene replacement: {failed_findings}")
+        print(f"      nudity check passed after automatic repair ({final_safety['image_count']} images; "
+              f"{final_video_safety['frame_count']} sampled frames)")
+    else:
+        final_video_safety = initial_video_safety
+
+    _write_safety_state("passed", image_count=final_safety["image_count"],
+                        frame_count=final_video_safety.get("frame_count", 0),
+                        replaced=replaced_scene_images)
+    print(f"      nudity check passed: {final_safety['image_count']} scene images and "
+          f"{final_video_safety['frame_count']} sampled video frames")
+    write_progress(cid, "metadata", "Writing metadata...")
+    print("[6/6] writing metadata ...")
 
     state["run_count"] += 1
     state.setdefault("used_topics", []).append(topic)

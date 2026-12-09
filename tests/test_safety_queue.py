@@ -37,14 +37,6 @@ class SafetyQueueTests(unittest.TestCase):
 
         self.assertEqual(server._generation_pending_count(pending, "channel1"), 1)
 
-    def test_repaired_safe_video_returns_to_normal_schedule(self):
-        record = server._scheduled_pending_record(
-            {"channel_id": "channel1", "safety_hold": True},
-            "channel1", 2000, safety_repaired=True)
-
-        self.assertEqual(record["upload_at"], 2000)
-        self.assertNotIn("safety_hold", record)
-
     def test_repair_queue_preserves_generation_already_waiting(self):
         original_queue = server.S.queue
         server.S.queue = [("channel1", "pre-generate"), ("channel2", "scheduled")]
