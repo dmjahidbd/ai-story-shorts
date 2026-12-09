@@ -1,0 +1,26 @@
+{
+  "a16141e263d34220a80411d8e6b44e0d": {
+    "name": "tt",
+    "niche": "history_disasters",
+    "custom_niche": "",
+    "daily_video_target": 1,
+    "auto_generate": false,
+    "auto_publish": false,
+    "target_runtime_minutes": 10,
+    "scene_duration_seconds": 10,
+    "aspect_ratio": "16:9",
+    "visual_style": "realistic",
+    "language": "en",
+    "voice_id": "",
+    "voice_treatment": "natural",
+    "character_description": "",
+    "story_instructions": "",
+    "destination_platform": "none",
+    "destination_id": "",
+    "references": [],
+    "free_only": true,
+    "id": "a16141e263d34220a80411d8e6b44e0d",
+    "created_at": 1795864860.7179863,
+    "updated_at": 1795864860.7179863
+  }
+}

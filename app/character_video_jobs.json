@@ -1,0 +1,1849 @@
+{
+  "a62dd797d3124b279a2b05575ec85b09": {
+    "id": "a62dd797d3124b279a2b05575ec85b09",
+    "profile_id": "a16141e263d34220a80411d8e6b44e0d",
+    "profile_snapshot": {
+      "name": "tt",
+      "niche": "history_disasters",
+      "custom_niche": "",
+      "daily_video_target": 1,
+      "auto_generate": false,
+      "auto_publish": false,
+      "target_runtime_minutes": 10,
+      "scene_duration_seconds": 10,
+      "aspect_ratio": "16:9",
+      "visual_style": "realistic",
+      "language": "en",
+      "voice_id": "",
+      "voice_treatment": "natural",
+      "character_description": "",
+      "story_instructions": "",
+      "destination_platform": "none",
+      "destination_id": "",
+      "references": [],
+      "free_only": true,
+      "id": "a16141e263d34220a80411d8e6b44e0d",
+      "created_at": 1795864860.7179863,
+      "updated_at": 1795864860.7179863
+    },
+    "status": "failed",
+    "progress_percent": 0,
+    "scene_progress": [],
+    "error": "Character-video worker failed: save a separate OpenRouter API key before starting video generation",
+    "created_at": 1795864861.4307017,
+    "updated_at": 1795868298.2342143,
+    "plan_status": "plan_ready",
+    "story_plan": {
+      "title": "Engineering Disasters: Hidden Failures That Changed History",
+      "genre": "Historical Documentary Drama",
+      "logline": "A cinematic journey through overlooked engineering and human failures that shaped pivotal moments in history, reconstructed with realistic detail and expert insight.",
+      "synopsis": "Spanning ten minutes of tightly focused scenes, the film moves from the drawing board to the wreckage, revealing how design flaws, environmental pressures, and systemic oversights led to catastrophic outcomes. Each segment blends realistic reenactment, expert commentary, and archival material to illuminate the thin line between innovation and disaster.",
+      "characters": [
+        {
+          "name": "Marina Voss",
+          "visual_identity": "Face: fair complexion, intense green eyes, faint freckles; Body: slender frame, 5'8 upright posture; Species: human; Age: 41; Silhouette: lean and forward-leaning when engaged, hands positioned as if handling maps; Colors: muted teal blouse, dark charcoal skirt, natural wood-toned accessories",
+          "personality": "Curious, meticulous, empathetic storyteller, driven by a passion for uncovering forgotten maritime truths and giving voice to silenced victims",
+          "voice_notes": "Clear, modulated mid-range delivery; gentle cadence with authoritative drops on key historical terms; subtle nautical inflection when emphasizing ship design concepts; consistent proximity and articulation for crisp narration",
+          "default_wardrobe": "Muted-colored, historically-inspired professional attire; tailored navy blazers, muted teal blouses, dark charcoal skirts or trousers, functional yet elegant pieces suitable for archive footage and field recording; consistent color temperature across shoots",
+          "mannerisms": "Adjusts glasses when deep in thought, traces edges of documents with index finger, leans forward with intense focus when revealing a breakthrough, occasional quiet chuckle when uncovering a surprising detail, steady eye contact during narration"
+        },
+        {
+          "name": "Captain Haruto Silva",
+          "visual_identity": "Face: olive complexion, sharp jawline, faint scar near left eyebrow; Body: broad build, 6'1 stable stance; Species: human; Age: 48; Silhouette: arms-crossed when evaluating structural failures, open and gesturing when explaining solutions; Colors: charcoal technical jacket, muted orange accent stripe on sleeves, neutral grey trousers, safety-colored footwear accents",
+          "personality": "Analytical, precise, pragmatic, respects structural integrity above all, cautious optimist who balances technical rigor with human impact awareness",
+          "voice_notes": "Deep, resonant baritone; steady pace with deliberate enunciation of engineering terms; calm under pressure; minimal filler words; consistent low-end presence for authority without melodrama; clear articulation of technical diagrams",
+          "default_wardrobe": "Professional engineering attire; high-visibility safety orange accent details on structured coats, navy or grey base layers, practical tactical footwear, consistent use of reflective strips for visibility in field recordings; uniform color palette across all disaster site visits",
+          "mannerisms": "Gestures with calibrated hand movements, taps fingertips on imaginary blueprints or surfaces, steps back to visualize structural load paths, removes glasses to rub bridge of nose when concentrating, deliberate nod when confirming a safety principle"
+        }
+      ],
+      "continuity_rules": [
+        "Wardrobe color palette muted teal charcoal navy safety orange remains consistent per character across all 10-second scene intervals",
+        "Facial lighting and exposure settings stay within identical f-stop and Kelvin parameters for all on-location shoots to maintain realistic skin tones",
+        "Camera eye-line and subject positioning relative to primary light source are locked per character silhouette to ensure visual continuity between shots",
+        "Audio levels voice modulation tone and background ambience remain within 3 dB and identical spectral profile across all edit cuts",
+        "Historical graphic overlays fonts colors animation style use a standardized template applied uniformly throughout the 10-minute runtime"
+      ],
+      "voice_and_performance_notes": "Overall tone is natural empathetic and authoritative matching the voice treatment natural directive Marina delivers narration with inquisitive warmth and precise enunciation of historical names and dates Haruto speaks with calibrated technical confidence avoiding jargon overload while maintaining accuracy Both performers maintain consistent breath control pacing and emotional cadence aligned with the 10-second scene duration and 10-minute total runtime ensuring seamless splicing and narrative flow",
+      "planned_runtime_minutes": 10,
+      "planned_scene_count": 60,
+      "user_character_constraints": "",
+      "user_story_constraints": "",
+      "planning_provider": "openrouter:free"
+    },
+    "scene_plan": [
+      {
+        "scene_title": "Archive Awakening",
+        "location": "Maritime History Archive, Room 4B",
+        "time_of_day": "morning",
+        "environment": "dimly lit archive room, wooden shelves, stacks of yellowed logbooks, single overhead lamp casting warm amber light",
+        "action": "Marina Voss stands before a large oak table, unfolding a water-stained nautical chart, her fingers tracing a marked route across the brittle paper, muted teal blouse and charcoal skirt catching the lamplight",
+        "emotion": "curious anticipation",
+        "camera_direction": "steady medium shot tracking Marina's hands as she unfurls the chart, light shifting across her face, green eyes and faint freckles visible",
+        "visual_prompt": "Marina Voss in muted teal blouse and dark charcoal skirt, standing at an oak table, unfolding a stained nautical chart under warm amber archive lighting, green eyes scanning the map, faint freckles visible, wooden shelves in background",
+        "index": 1,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "Marina steps into the archive, the scent of aged parchment filling the air as she prepares to unveil a forgotten voyage.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors muted teal and charcoal consistent; facial lighting f-stop 5.6, 5600K maintained; camera eye-line locked per silhouette"
+        ],
+        "transition": "cut to Scene 2"
+      },
+      {
+        "scene_title": "Structural Consultation",
+        "location": "Maritime History Archive, Room 4B",
+        "time_of_day": "morning",
+        "environment": "same archive room, now with Captain Haruto Silva entering, light identical to Scene 1",
+        "action": "Captain Haruto Silva enters, removing glasses, tapping fingertips on the chart, evaluating the marked route with a calm, analytical gaze, charcoal technical jacket with muted orange accent stripe, neutral grey trousers",
+        "emotion": "focused analysis",
+        "camera_direction": "side angle tracking Haruto's gesture, then cut to Marina listening attentively",
+        "visual_prompt": "Captain Haruto Silva in charcoal technical jacket with muted orange accent stripe, neutral grey trousers, safety-colored footwear, olive complexion, scar near left eyebrow, entering the archive, gesturing at the nautical chart, Marina listening attentively",
+        "index": 2,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "The deck plating's curvature suggests a forward surge of pressure, consistent with a structural breach at impact.",
+            "delivery": "deep, resonant baritone, steady pace with deliberate enunciation of engineering terms, calm under pressure"
+          },
+          {
+            "speaker": "Marina Voss",
+            "line": "If the breach originated port-side, the logbooks should reflect a distress call pattern.",
+            "delivery": "clear, modulated mid-range delivery, gentle cadence with authoritative drops on key historical terms"
+          }
+        ],
+        "narration": "Haruto approaches, his engineering mind already parsing the implications of the chart's marked route.",
+        "characters_present": [
+          "Captain Haruto Silva",
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent per character; lighting parameters identical to Scene 1; camera positioning respects both silhouettes relative to primary light source"
+        ],
+        "transition": "dissolve to Scene 3"
+      },
+      {
+        "scene_title": "Field Walk",
+        "location": "Coastal Cliff Edge, Near Disaster Site",
+        "time_of_day": "midday",
+        "environment": "rugged coastline, wind-swept grass, distant wreckage silhouette in fog, intermittent sunlight breaking through cloud cover",
+        "action": "Marina and Haruto walk the cliff edge, Marina pointing toward a hidden cove, Haruto scanning the terrain for stress fractures in the rock, their silhouettes clearly defined against the midday light",
+        "emotion": "determined investigation",
+        "camera_direction": "tracking shot moving left to right along the cliff, capturing both figures against the sea and fog",
+        "visual_prompt": "Marina in muted teal blouse, charcoal skirt, glasses adjusted; Haruto in charcoal jacket with orange sleeve stripe, grey trousers; coastal backdrop, wind, fog, specific stress lines on rocks, low midday sun",
+        "index": 3,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "The current patterns here would have pushed the lifeboats toward this cove, not away from it.",
+            "delivery": "gentle cadence with subtle nautical inflection when emphasizing ship design concepts"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "But the rock strata show shear stress aligned with a port-list impact, not a natural landslide.",
+            "delivery": "calibrated hand movements, taps fingertips on imaginary surfaces, deliberate nod when confirming a safety principle"
+          }
+        ],
+        "narration": "The duo moves along the cliff, their hypotheses intertwining with the physical evidence.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors maintained; lighting shifts to natural midday sun but exposure parameters consistent; continuity of characters' positions relative to light source locked"
+        ],
+        "transition": "fade to Scene 4"
+      },
+      {
+        "scene_title": "Archive Revisit",
+        "location": "Maritime History Archive, Room 4B",
+        "time_of_day": "afternoon",
+        "environment": "same archive, late afternoon light filtering through blinds, warm golden tones across oak tables and documents",
+        "action": "Marina spreads newly found field notes alongside the original chart, comparing hand-drawn annotations, her index finger tracing edges of the paper as she deep in thought",
+        "emotion": "meticulous comparison",
+        "camera_direction": "close-up on the overlapping papers, then pull back to include both characters at the table",
+        "visual_prompt": "Close overlap of two documents on oak table, Marina's hands in muted teal and charcoal, Haruto's silhouette in background, warm afternoon light streaming through blinds",
+        "index": 4,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "These marginalia don't match the original scribe's hand—they're newer, added after the fact.",
+            "delivery": "authoritative drop on 'newer', consistent proximity and articulation, steady eye contact during narration"
+          }
+        ],
+        "narration": "Marina cross-references the field observations with the archive's original documents.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Same f-stop and Kelvin as previous indoor scenes; wardrobe colors consistent; character positioning relative to light source maintained"
+        ],
+        "transition": "cut to Scene 5"
+      },
+      {
+        "scene_title": "Structural Hypothesis",
+        "location": "Temporary Field Laboratory, Coastal Outpost",
+        "time_of_day": "late afternoon",
+        "environment": "makeshift lab, metal tables, equipment, maps pinned up on boards, ambient wind noise through open shutters",
+        "action": "Haruto sets up a scale model of the ship's hull section, using calipers to mark stress points, while Marina reviews the logbook entries against the model, leaning forward with intense focus",
+        "emotion": "pragmatic analysis",
+        "camera_direction": "overhead shot of the model, Haruto's hands calipering, Marina leaning forward with focus, her green eyes assessing",
+        "visual_prompt": "Metal ship hull model on metal table, calipers, Marina's teal blouse, Haruto's orange-accented jacket, equipment in background, late afternoon light through outpost windows",
+        "index": 5,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "The hull's transverse framing fails at 45 degrees to the keel—this aligns with the port-list impact theory.",
+            "delivery": "deliberate enunciation of engineering terms, calm under pressure, minimal filler words, clear articulation"
+          }
+        ],
+        "narration": "Haruto models the structural failure, his analysis grounding Marina's maritime insights.",
+        "characters_present": [
+          "Captain Haruto Silva",
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent; lighting within indoor lab parameters f-stop 5.6, 5600K; camera movement smooth overhead transition"
+        ],
+        "transition": "dissolve to Scene 6"
+      },
+      {
+        "scene_title": "Victim's Voice",
+        "location": "Archive Storage, Secondary Room",
+        "time_of_day": "evening",
+        "environment": "dimly lit storage, rows of sealed boxes, single desk lamp casting focused light, faint sound of distant waves audible beyond the door",
+        "action": "Marina carefully opens a sealed metal box, revealing a water-damaged journal, her expression softening as she reads a personal entry, faint freckles visible under warm lamp light",
+        "emotion": "empathetic reverence",
+        "camera_direction": "slow zoom in on the journal, then pull back to Marina's face as she reads",
+        "visual_prompt": "Marina's hands opening a metal box, water-damaged journal inside, her green eyes reflecting soft lamp light, faint freckles, charcoal skirt, muted teal blouse, dim storage ambience",
+        "index": 6,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "Marina uncovers a victim's final words, the weight of the moment quieting the room.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Lighting parameters identical to Scene 1 indoor f-stop 5.6, 5600K; wardrobe colors consistent; camera eye-line locked"
+        ],
+        "transition": "fade to Scene 7"
+      },
+      {
+        "scene_title": "Engineer's Confirmation",
+        "location": "Field Laboratory, Same Outpost",
+        "time_of_day": "evening",
+        "environment": "same as Scene 5, evening light, equipment humming softly, shadows lengthening across the model",
+        "action": "Haruto confirms the journal's timeline against the structural model, nodding decisively as the pieces align, his hand resting lightly on the model's hull",
+        "emotion": "cautious optimism",
+        "camera_direction": "medium shot, Haruto's face as he nods, the hull model in soft background focus",
+        "visual_prompt": "Haruto in charcoal jacket, orange sleeve stripe, grey trousers, nodding beside the hull model, Marina listening, evening light through outpost window, equipment softly illuminated",
+        "index": 7,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "The journal's final entry timestamps the breach to within ten minutes of the calculated structural failure point.",
+            "delivery": "deliberate nod, clear articulation of technical diagrams, consistent low-end presence for authority without melodrama"
+          }
+        ],
+        "narration": "Haruto aligns the victim's account with the engineering data, the evidence converging.",
+        "characters_present": [
+          "Captain Haruto Silva",
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent; lighting parameters unchanged from Scene 5; camera positioning respects both characters' silhouettes relative to light source"
+        ],
+        "transition": "cut to Scene 8"
+      },
+      {
+        "scene_title": "Coastal Reenactment",
+        "location": "Beach Sector, Disaster Zone",
+        "time_of_day": "golden hour",
+        "environment": "beach at golden hour, low sun hanging low over horizon, receding waves, scattered debris, mist rising from wet sand",
+        "action": "Marina and Haruto walk the beach, Marina pointing to wave patterns, Haruto analyzing sand displacement for impact trajectory, their footprints briefly imprinting on damp sand",
+        "emotion": "collaborative discovery",
+        "camera_direction": "wide shot capturing both figures against the golden-lit sea, then tracking as they move toward the water's edge",
+        "visual_prompt": "Beach at golden hour, Marina in muted teal blouse, Haruto in charcoal jacket with orange accent, waves, debris, their silhouettes clearly defined against low sun, mist in air",
+        "index": 8,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "The wave retraction pattern suggests a suction effect consistent with a central breach, not a side impact.",
+            "delivery": "gentle cadence, nautical inflection when emphasizing ship design concepts, clear articulation and proximity"
+          }
+        ],
+        "narration": "The pair reenacts the final moments, the beach evidence supporting their combined theory.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent; lighting shifts to golden hour but exposure parameters calibrated for realistic skin tones; camera white balance locked"
+        ],
+        "transition": "dissolve to Scene 9"
+      },
+      {
+        "scene_title": "Final Analysis",
+        "location": "Archive Room 4B, Evening",
+        "time_of_day": "evening",
+        "environment": "archive at evening, lights dimmed to warm low level, single lamp, quiet ambience, annotated chart on oak table",
+        "action": "Marina and Haruto stand before the chart, now annotated with consensus markers, discussing the final narrative, both leaning forward with engaged posture",
+        "emotion": "resolved satisfaction",
+        "camera_direction": "static wide shot of both figures chart, warm lamp light illuminating their faces and the annotations",
+        "visual_prompt": "Annotated chart on oak table, Marina in teal and charcoal, Haruto in charcoal and orange, evening lamp light, both leaning forward in engagement, green eyes and faint freckles visible",
+        "index": 9,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "We have the structural evidence, the victim's account, and the environmental markers all aligning. This becomes the record.",
+            "delivery": "authoritative drop, steady eye contact, gentle cadence with consistent proximity and articulation"
+          }
+        ],
+        "narration": "The investigation reaches its conclusion, the forgotten maritime truth restored to light.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent across all scenes; lighting f-stop 5.6, 5600K maintained even in dimmed archive; camera eye-line and subject positioning locked per silhouette"
+        ],
+        "transition": "fade to Scene 10"
+      },
+      {
+        "scene_title": "Archive Sealing",
+        "location": "Maritime History Archive, Room 4B",
+        "time_of_day": "evening",
+        "environment": "same archive, now preparing to close, documents being secured in acid-free folders, ambient lamp light",
+        "action": "Marina and Haruto methodically seal the annotated chart and journal into acid-free folders, their movements practiced and deliberate, folders labeled with date and case reference",
+        "emotion": "methodical closure",
+        "camera_direction": "close-up on hands securing the folders, then pull back to include both figures at the table",
+        "visual_prompt": "Hands folding and sealing documents, Marina's muted teal blouse, Haruto's charcoal jacket with orange sleeve, acid-free folders, warm archive lighting, folders being placed into storage boxes",
+        "index": 10,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "All data logged, cross-referenced, and stored within protocol. The record is now secure.",
+            "delivery": "calibrated hand movements, deliberate nod, consistent low-end presence, clear articulation of technical terms"
+          }
+        ],
+        "narration": "The team seals the evidence, ensuring the maritime truth persists for future study.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent; lighting parameters identical to previous archive scenes; camera movement smooth and controlled"
+        ],
+        "transition": "cut to Scene 11"
+      },
+      {
+        "scene_title": "Legacy Preservation",
+        "location": "Archive Main Hall",
+        "time_of_day": "night",
+        "environment": "large archive hall, tall shelves reaching upward, ambient emergency lighting casting soft blue-white glow, quiet stillness, vault marked for historical preservation",
+        "action": "Marina places the sealed folder into a designated historical preservation vault, the glass door closing with a soft click, her reflection visible in the glass",
+        "emotion": "respectful dedication",
+        "camera_direction": "steady shot of the vault door closing, then pan to Marina's face as she steps back",
+        "visual_prompt": "Marina placing a sealed folder into a vault, glass door closing, her green eyes intense, muted teal blouse, charcoal skirt, hall lighting casting even glow, vault label visible",
+        "index": 11,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "This archive will ensure the silenced victims are finally heard, their story preserved with the integrity it deserves.",
+            "delivery": "clear, modulated mid-range delivery, gentle cadence, authoritative drops on key historical terms, subtle nautical inflection when emphasizing preservation importance"
+          }
+        ],
+        "narration": "The final act of preservation seals the victims' legacy into the historical record.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent; lighting transitions to main hall ambient but within established f-stop and Kelvin parameters; camera eye-line locked"
+        ],
+        "transition": "fade to Scene 12"
+      },
+      {
+        "scene_title": "Conclusion and Commitment",
+        "location": "Archive Main Hall, Night",
+        "time_of_day": "night",
+        "environment": "same hall, lights gradually dimming to near-dark, quiet ambience, the vault silhouette prominent at the rear",
+        "action": "Marina and Haruto stand beneath the vault, Haruto placing a hand on the glass, Marina looking up with resolve, the horizon of the archive bookshelves behind them, a quiet moment of shared purpose",
+        "emotion": "determined commitment",
+        "camera_direction": "wide shot capturing both figures, then slow push-in on their joined silhouettes against the dimming space",
+        "visual_prompt": "Marina and Haruto in their signature wardrobe colors, standing before the vault, hall lighting, their silhouettes merging against the dimming archive space, faint starlight-like emergency lights",
+        "index": 12,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "The investigation closes, but their commitment to maritime truth and victim advocacy endures beyond the archive walls.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent across all 12 scenes; lighting and exposure parameters locked throughout; camera movement and eye-line continuity maintained; audio spectral profile uniform across edits per continuity rules"
+        ],
+        "transition": "end of 10-minute runtime"
+      },
+      {
+        "scene_title": "Departure from Archive",
+        "location": "Maritime History Archive Exit",
+        "time_of_day": "Early Morning",
+        "environment": "Cool pre-dawn light filters through tall windows; marble floor reflects muted teal and charcoal tones; quiet hallway ambience",
+        "action": "Marina Voss adjusts her glasses, tucks the sealed folder under her arm, and walks briskly toward the heavy oak doors; Captain Haruto Silva follows, tapping his fingertips against his jacket pocket, both silhouettes framed by the doorway",
+        "emotion": "purposeful anticipation",
+        "camera_direction": "Steady tracking shot from behind, slight low angle to emphasize forward momentum; dolly pulls back as they exit into the street",
+        "visual_prompt": "Realistic 16:9 shot, early morning cool light, Marina in muted teal blouse and charcoal skirt, Haruto in charcoal technical jacket with orange stripe, both walking through grand archive doors onto cobblestone street",
+        "index": 13,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "The records are safe. Now we trace the ship's final voyage.",
+            "delivery": "Clear, measured, slight nautical inflection on 'final voyage'"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Agreed. The harbor logs should reveal the loading manifest.",
+            "delivery": "Deep baritone, deliberate enunciation, calm authority"
+          }
+        ],
+        "narration": "With the archive secured, the investigators step into the waking city, chasing the ghost of a lost vessel.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Maintain Marina's muted teal blouse and charcoal skirt; Haruto's charcoal jacket with orange accent; lighting at 5600K, f/2.8 consistent with archive interior"
+        ],
+        "transition": "Cut to harbor exterior as they approach the dock"
+      },
+      {
+        "scene_title": "Harbor Log Examination",
+        "location": "Port Authority Office, Harbor Master's Desk",
+        "time_of_day": "Morning",
+        "environment": "Sunlight streams through high windows onto wooden desk cluttered with ledgers; salty breeze faintly audible; dust motes dance",
+        "action": "Marina flips open a massive leather-bound ledger, tracing a finger along a column; Haruto leans over, gesturing with calibrated hand movements to a specific entry, his orange stripe catching the light",
+        "emotion": "focused curiosity",
+        "camera_direction": "Medium close-up on ledger, shallow depth of field; slow push-in as Marina's finger lands on a line; cut to over-the-shoulder of Haruto",
+        "visual_prompt": "Realistic 16:9, morning light, ledger pages detailed, Marina's teal blouse visible, Haruto's orange stripe prominent, dust motes in sunbeams",
+        "index": 14,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Here — the SS Valerian loaded coal and timber, bound for Lisbon.",
+            "delivery": "Gentle cadence, authoritative drop on 'SS Valerian'"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "And the manifest lists an undocumented cargo crate, marked 'X-9'.",
+            "delivery": "Steady pace, precise articulation of 'X-9'"
+          }
+        ],
+        "narration": "A single undocumented crate hints at a secret the official records tried to bury.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors unchanged; lighting maintained at 5600K; camera eye-line locked to ledger height for both characters"
+        ],
+        "transition": "Dissolve to dive preparation on research vessel deck"
+      },
+      {
+        "scene_title": "Dive Preparation",
+        "location": "Research Vessel 'Asteria' Deck",
+        "time_of_day": "Midday",
+        "environment": "Bright overhead sun, sea spray misting the deck; equipment racks lined with tanks, ROV, sonar; horizon line crisp",
+        "action": "Marina checks a waterproof tablet, confirming coordinates; Haruto inspects a mixed-gas rebreather, tapping the pressure gauge; crew members secure lines in background",
+        "emotion": "tense readiness",
+        "camera_direction": "Wide establishing shot of deck, then handheld follow as Marina walks to rail, Haruto steps into frame adjusting gear; slight tilt up to sky",
+        "visual_prompt": "Realistic 16:9, midday sun, Marina in teal blouse under a lightweight windbreaker, Haruto in charcoal jacket with orange stripe, dive gear vivid against blue sea",
+        "index": 15,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Target depth 42 meters, wreck orientation bow‑south.",
+            "delivery": "Clear, modulated, slight nautical inflection on 'bow‑south'"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Rebreather set, bottom time 25 minutes. Safety margin intact.",
+            "delivery": "Deep, calm, deliberate enunciation of technical terms"
+          }
+        ],
+        "narration": "Every calculation is a lifeline; the sea offers no second chances.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Consistent wardrobe colors; exposure locked at f/2.8, 5600K; camera height matched to previous deck level"
+        ],
+        "transition": "Cut to underwater POV as divers descend"
+      },
+      {
+        "scene_title": "Wreck Discovery",
+        "location": "SS Valerian Wreck Site, 42m Depth",
+        "time_of_day": "Midday (underwater)",
+        "environment": "Dim blue-green water, particulate drift; wreck silhouette looms, timber ribs exposed; occasional bioluminescent flash",
+        "action": "Marina's dive light sweeps across a corroded crate marked 'X-9'; Haruto's gloved hand brushes sediment, revealing a brass plaque; both hover weightless, communication via hand signals",
+        "emotion": "awe mixed with solemnity",
+        "camera_direction": "First-person POV from Marina's light, then switch to Haruto's helmet cam; slow lateral drift around crate; occasional bubbles rise",
+        "visual_prompt": "Realistic 16:9 underwater, blue-green hue, Marina's teal wetsuit trim visible, Haruto's orange stripe on sleeve, crate with brass plaque illuminated by dive lights",
+        "index": 16,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "The undocumented crate surfaces — its brass plaque reads 'Project Aurora, 1912'.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wetsuit trim colors match character palette; lighting simulated at 5600K equivalent; camera orientation consistent with helmet cam perspective"
+        ],
+        "transition": "Fade to surface as divers ascend, bubbles trailing"
+      },
+      {
+        "scene_title": "Surface Debrief",
+        "location": "Research Vessel 'Asteria' Deck, Post-Dive",
+        "time_of_day": "Afternoon",
+        "environment": "Sun low on horizon, deck wet, crew stowing gear; faint engine hum",
+        "action": "Marina towels off, reviewing a waterproof notebook; Haruto removes rebreather, wiping visor; they stand at rail, exchanging a brief glance at the horizon",
+        "emotion": "quiet triumph",
+        "camera_direction": "Two-shot from side, slight dolly in as they speak; background sea stretches wide",
+        "visual_prompt": "Realistic 16:9, afternoon golden light, Marina in teal blouse, Haruto in charcoal jacket with orange stripe, notebook and rebreather visible",
+        "index": 17,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Project Aurora — a covert munitions test disguised as cargo.",
+            "delivery": "Measured, slight chuckle at 'covert'"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Structural failure matches the blast pattern. The crate was the trigger.",
+            "delivery": "Deep, analytical, precise"
+          }
+        ],
+        "narration": "The wreck's secret rewrites the official loss narrative.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe unchanged; lighting at 5600K; camera eye-line maintained at rail height"
+        ],
+        "transition": "Cut to laboratory analysis interior"
+      },
+      {
+        "scene_title": "Laboratory Analysis",
+        "location": "Maritime Forensics Lab, University",
+        "time_of_day": "Late Afternoon",
+        "environment": "Sterile white benches, fume hoods, microscopes; soft fluorescent panels at 5600K; faint hum of spectrometers",
+        "action": "Marina places a fragment of the brass plaque under a scanning electron microscope; Haruto examines a metal shard with a handheld XRF analyzer, reading elemental composition",
+        "emotion": "methodical intensity",
+        "camera_direction": "Close-up on microscope screen, then over-the-shoulder of Haruto; shallow focus pulls between instruments",
+        "visual_prompt": "Realistic 16:9, lab lighting, Marina in teal blouse, Haruto in charcoal jacket with orange stripe, instruments glowing",
+        "index": 18,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Trace elements — mercury, lead, and a rare isotope of cobalt.",
+            "delivery": "Clear, authoritative drop on 'cobalt'"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Consistent with early naval torpedo warhead alloy.",
+            "delivery": "Steady, precise, low-end resonance"
+          }
+        ],
+        "narration": "Science confirms the crate held a prototype weapon, not commercial cargo.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Character colors unchanged; lab lighting locked to 5600K; camera distance to instruments consistent"
+        ],
+        "transition": "Dissolve to archive cross-reference session"
+      },
+      {
+        "scene_title": "Archive Cross-Reference",
+        "location": "Maritime History Archive, Room 4B",
+        "time_of_day": "Evening",
+        "environment": "Dimmed reading lamps, towering shelves; same acid-free folders from earlier; quiet HVAC hum",
+        "action": "Marina slides the sealed folder open, aligning the new lab report beside the original manifest; Haruto marks a timeline on a large wall map with a magnetic pin",
+        "emotion": "scholarly determination",
+        "camera_direction": "Top-down view of table, then pan up to wall map; slow zoom on pinned dates",
+        "visual_prompt": "Realistic 16:9, evening lamp light, Marina in teal blouse, Haruto in charcoal jacket with orange stripe, documents and map illuminated",
+        "index": 19,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "The navy's 1912 secret trials align with the Valerian's last departure.",
+            "delivery": "Gentle cadence, slight nautical inflection on 'naval'"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "And the official inquiry omitted any mention of Project Aurora.",
+            "delivery": "Deep, deliberate, calm"
+          }
+        ],
+        "narration": "History's redacted pages begin to align.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe consistent; lighting at 5600K; camera eye-line locked to table height"
+        ],
+        "transition": "Cut to meeting with local historian in coastal town"
+      },
+      {
+        "scene_title": "Historian Consultation",
+        "location": "Coastal Town Museum, Curator's Office",
+        "time_of_day": "Evening",
+        "environment": "Warm amber lamps, ship models on shelves; scent of old paper; rain patters on window",
+        "action": "Marina and Haruto sit across from an elderly curator (not a named character) who slides a faded photograph across the desk; Marina traces the image, Haruto nods, noting a shipyard marker",
+        "emotion": "reverent collaboration",
+        "camera_direction": "Medium shot over desk, alternating focus between photograph and characters; slight handheld sway",
+        "visual_prompt": "Realistic 16:9, amber lighting, Marina teal blouse, Haruto charcoal jacket with orange stripe, curator blurred in background",
+        "index": 20,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "This photo shows the crate being loaded at Shipyard 7.",
+            "delivery": "Clear, measured"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Shipyard 7 — the same facility linked to early torpedo development.",
+            "delivery": "Deep, analytical"
+          }
+        ],
+        "narration": "Local knowledge bridges the gap between wreck and archive.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Character wardrobe unchanged; lighting temperature matched to 5600K equivalent; camera height consistent with previous interview framing"
+        ],
+        "transition": "Fade to night planning aboard vessel"
+      },
+      {
+        "scene_title": "Night Strategy Session",
+        "location": "Research Vessel 'Asteria' Bridge",
+        "time_of_day": "Night",
+        "environment": "Dim red bridge lighting, radar glow, charts spread; sea dark beyond windows; low engine thrum",
+        "action": "Marina marks a route on a nautical chart with a grease pencil; Haruto calculates drift vectors on a tablet; both speak in low tones, illuminated by chart lights",
+        "emotion": "focused resolve",
+        "camera_direction": "Close-up on chart, then two-shot from behind shoulders; subtle rack focus shift",
+        "visual_prompt": "Realistic 16:9, red bridge lighting, Marina teal blouse, Haruto charcoal jacket with orange stripe, charts and tablet glowing",
+        "index": 21,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "We publish the findings at the International Maritime Symposium next month.",
+            "delivery": "Clear, authoritative, slight chuckle"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Prepare the structural analysis appendix; I'll handle the engineering peer review.",
+            "delivery": "Deep, steady, precise"
+          }
+        ],
+        "narration": "A plan crystallizes — truth will be presented to the world.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent; bridge lighting locked to 5600K equivalent for skin tones; camera eye-line fixed to chart table"
+        ],
+        "transition": "Cut to storm front approaching on radar"
+      },
+      {
+        "scene_title": "Storm Warning",
+        "location": "Research Vessel 'Asteria' Bridge",
+        "time_of_day": "Night",
+        "environment": "Radar blips intensify, wind howls through bridge windows; red lighting pulses; sea state worsening",
+        "action": "Haruto taps the radar screen, tracing a rapidly closing low-pressure system; Marina secures loose charts, straps tablet; crew shouts orders in background",
+        "emotion": "urgent tension",
+        "camera_direction": "Handheld shake simulating vessel motion; quick cuts between radar and faces; slight zoom on Haruto's finger",
+        "visual_prompt": "Realistic 16:9, storm-lit bridge, red lighting, Marina teal blouse, Haruto charcoal jacket with orange stripe, radar screen vivid",
+        "index": 22,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Category 2 approaching, ETA 45 minutes. Secure all deck equipment.",
+            "delivery": "Deep, calm but urgent, deliberate enunciation"
+          },
+          {
+            "speaker": "Marina Voss",
+            "line": "Data drives secured. We ride it out.",
+            "delivery": "Clear, steady, slight nautical inflection"
+          }
+        ],
+        "narration": "Nature tests the resolve of those who seek its secrets.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Character colors unchanged; lighting red shift but skin tone reference maintained; camera motion consistent with vessel roll"
+        ],
+        "transition": "Cut to emergency evacuation drill on deck"
+      },
+      {
+        "scene_title": "Emergency Evacuation Drill",
+        "location": "Research Vessel 'Asteria' Deck",
+        "time_of_day": "Night",
+        "environment": "Rain lashes deck, waves crash over rail; emergency lights strobe; lifeboat davits swinging",
+        "action": "Crew guides Marina and Haruto toward lifeboat station; Haruto checks harnesses, Marina clutches waterproof case with findings; both board lifeboat as vessel heels",
+        "emotion": "controlled urgency",
+        "camera_direction": "Wide deck shot with rain, then close-up on lifeboat hatch closing; slight tilt to simulate heeling",
+        "visual_prompt": "Realistic 16:9, storm night, rain, emergency lights, Marina teal blouse under waterproof jacket, Haruto charcoal jacket with orange stripe, lifeboat interior",
+        "index": 23,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Harnesses locked. Headcount confirmed.",
+            "delivery": "Deep, authoritative, calm"
+          },
+          {
+            "speaker": "Marina Voss",
+            "line": "Case secured. Research intact.",
+            "delivery": "Clear, measured"
+          }
+        ],
+        "narration": "Even in chaos, the evidence survives.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors consistent under wet conditions; lighting strobe but skin tone reference locked; camera angle matched to previous deck establishing shot"
+        ],
+        "transition": "Fade to calm dawn as lifeboat reaches shore"
+      },
+      {
+        "scene_title": "Dawn Commitment",
+        "location": "Coastal Town Harbor, Dawn",
+        "time_of_day": "Dawn",
+        "environment": "Soft rose light over calm water; lifeboat docked; townspeople gathering; gulls call",
+        "action": "Marina and Haruto step onto pier, the waterproof case handed to a local archivist; they exchange a firm handshake, looking toward the horizon where the archive looms",
+        "emotion": "hopeful resolve",
+        "camera_direction": "Slow panoramic from sea to pier, then medium two-shot as they shake hands; final pull back to wide harbor",
+        "visual_prompt": "Realistic 16:9, dawn pastel palette, Marina teal blouse, Haruto charcoal jacket with orange stripe, case handed over, harbor waking",
+        "index": 24,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "The story of the Valerian will be told — fully.",
+            "delivery": "Clear, resonant, gentle cadence"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "And the engineering lessons will save future hulls.",
+            "delivery": "Deep, steady, optimistic"
+          }
+        ],
+        "narration": "From wreck to record, truth finds its course.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Final wardrobe consistency; dawn lighting at 5600K; camera eye-line matches initial archive exit silhouette"
+        ],
+        "transition": "End of sequence"
+      },
+      {
+        "scene_title": "Archive Arrival",
+        "location": "Coastal Town Historical Archive, Main Entrance",
+        "time_of_day": "Early Morning",
+        "environment": "Stone façade with wrought‑iron gates, mist rising from the harbor, soft amber lanterns flanking the doorway",
+        "action": "Marina Voss and Captain Haruto Silva walk up the stone steps, Marina adjusts her glasses, Haruto taps the gate latch; they pause as the heavy wooden doors swing inward, revealing a vaulted lobby",
+        "emotion": "anticipatory focus",
+        "camera_direction": "Wide establishing shot, slow push‑in to medium two‑shot as they cross the threshold",
+        "visual_prompt": "Two professionals in muted teal and charcoal with orange accent approach a historic stone archive at dawn, mist and lantern light, cinematic 16:9, realistic lighting",
+        "index": 25,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "This is where the ship’s final logs were deposited.",
+            "delivery": "Quiet, measured, slight reverence"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "If the structural plans survive, we can finally map the failure sequence.",
+            "delivery": "Low, steady, technical confidence"
+          }
+        ],
+        "narration": "The archive holds the last tangible evidence of the vessel’s final hours.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors: Marina muted teal blouse, dark charcoal skirt; Haruto charcoal jacket with orange stripe",
+          "Consistent f‑stop and Kelvin across shots",
+          "Eye‑line locked to primary lantern light"
+        ],
+        "transition": "Cut to interior reading room, matching door swing"
+      },
+      {
+        "scene_title": "Reading Room Orientation",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "High ceilings, rows of wooden tables, filtered sunlight through tall windows, dust motes dancing",
+        "action": "Marina sets the waterproof case on a table, opens it to reveal a leather‑bound ledger; Haruto pulls a rolled blueprint tube from his pack, unrolls it on the adjacent surface",
+        "emotion": "scholarly intensity",
+        "camera_direction": "Overhead tilt down to tabletop, then rack focus between ledger and blueprint",
+        "visual_prompt": "Close‑up of an open antique ledger and a large technical blueprint on a wooden table, natural light, realistic texture, 16:9",
+        "index": 26,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "The ledger entries stop at 03:17 am, the night of the sinking.",
+            "delivery": "Soft, precise, fingertip tracing the page"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "These hull reinforcement notes were added after the 1912 refit.",
+            "delivery": "Analytical, pointing with a pen"
+          }
+        ],
+        "narration": "Primary sources converge on a single night — the moment the hull gave way.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Same wardrobe, lighting continuity from previous scene",
+          "Tabletop props remain in identical positions"
+        ],
+        "transition": "Dissolve to close‑up of ledger page turning"
+      },
+      {
+        "scene_title": "Ledger Revelation",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Same reading room, focused pool of light on the ledger",
+        "action": "Marina turns a brittle page, revealing a marginal note in faded ink: ‘Captain’s order — abandon ship if bulkhead fails’; she photographs it with her tablet",
+        "emotion": "quiet breakthrough",
+        "camera_direction": "Extreme close‑up on the marginal note, slow push‑in, then cut to Marina’s face reacting",
+        "visual_prompt": "Macro shot of aged paper with faded ink marginalia, tablet screen capturing the image, muted teal blouse sleeve visible, realistic",
+        "index": 27,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "An explicit abort order — never recorded in the official inquiry.",
+            "delivery": "Hushed, awe‑tinged, deliberate"
+          }
+        ],
+        "narration": "A single handwritten line rewrites the narrative of command responsibility.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Marina’s teal blouse and glasses unchanged",
+          "Lighting pool consistent with previous reading room shots"
+        ],
+        "transition": "Cut to Haruto examining blueprint, matching lighting"
+      },
+      {
+        "scene_title": "Structural Analysis",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Blueprint spread under a magnifying lamp, Haruto’s fingers tracing stress lines",
+        "action": "Haruto aligns a ruler along a rivet pattern, calculates load distribution, mutters numbers, marks a red pencil X on a suspected fracture zone",
+        "emotion": "methodical determination",
+        "camera_direction": "Side profile medium shot, slow dolly around Haruto as he works",
+        "visual_prompt": "Haruto in charcoal jacket with orange stripe, magnifying lamp light, blueprint with red pencil mark, realistic detail, 16:9",
+        "index": 28,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "The rivet spacing here deviates from the original spec by 3 mm — enough to initiate a cascade.",
+            "delivery": "Calm, precise, technical cadence"
+          }
+        ],
+        "narration": "Engineering forensics pinpoint the exact weakness that the ledger’s order anticipated.",
+        "characters_present": [
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Haruto’s jacket, orange accent, and ruler position unchanged",
+          "Lamp color temperature matches reading room ambience"
+        ],
+        "transition": "Wipe to Marina comparing ledger note to blueprint"
+      },
+      {
+        "scene_title": "Cross‑Referencing Evidence",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Both documents side by side on the table, soft morning light",
+        "action": "Marina slides the ledger next to the blueprint, aligns timestamps, highlights matching dates with a translucent marker; Haruto nods, taps the correlated fracture zone",
+        "emotion": "collaborative revelation",
+        "camera_direction": "Top‑down static shot, slow zoom into the overlapping annotations",
+        "visual_prompt": "Two documents overlapped, highlighted timestamps and fracture zone, hands of both characters visible, realistic lighting, 16:9",
+        "index": 29,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "The abort order coincides with the predicted bulkhead failure at frame 42.",
+            "delivery": "Clear, confident, slight excitement"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "That frame is exactly where the rivet deviation peaks.",
+            "delivery": "Affirming, low resonance"
+          }
+        ],
+        "narration": "Historical testimony and structural data converge on a single catastrophic moment.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Both characters retain wardrobe and positions from prior shots",
+          "Tabletop arrangement unchanged"
+        ],
+        "transition": "Cut to sudden flicker of lights, storm sound rising"
+      },
+      {
+        "scene_title": "Power Fluctuation",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Lights dim, emergency amber strips activate, distant thunder rolls",
+        "action": "A voltage surge causes the magnifying lamp to sputter; Marina’s tablet screen glitches; Haruto steadies the blueprint, secures the ledger in a protective sleeve",
+        "emotion": "tense urgency",
+        "camera_direction": "Handheld shake, quick cuts between flickering lamp and characters’ faces",
+        "visual_prompt": "Dim reading room with amber emergency lighting, tablet glitch, characters reacting, realistic atmospheric tension, 16:9",
+        "index": 30,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Backup generator should kick in — keep the data safe.",
+            "delivery": "Sharp, controlled, slight urgency"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "I’ve got the plans; you protect the ledger.",
+            "delivery": "Firm, directive"
+          }
+        ],
+        "narration": "A storm‑driven power loss threatens the fragile evidence they’ve uncovered.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Emergency lighting color matches established amber palette",
+          "Characters’ wardrobe and prop positions consistent"
+        ],
+        "transition": "Fade to black, then emergency lights illuminate next scene"
+      },
+      {
+        "scene_title": "Securing the Findings",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Emergency lights cast long shadows, rain lashes windows",
+        "action": "Haruto places the blueprint into a waterproof case, locks it; Marina seals the ledger in an archival envelope, labels it with a waterproof marker",
+        "emotion": "protective resolve",
+        "camera_direction": "Medium close‑up alternating between each character’s hands, steady",
+        "visual_prompt": "Hands placing documents into protective cases, emergency lighting, rain streaks on window, realistic, 16:9",
+        "index": 31,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "They safeguard the proof before the storm can claim it.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Cases and envelopes match previously shown props",
+          "Lighting remains emergency amber"
+        ],
+        "transition": "Cut to Marina at a portable recorder, same lighting"
+      },
+      {
+        "scene_title": "Oral History Recording",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Same emergency lighting, quiet aside from rain",
+        "action": "Marina activates a handheld recorder, speaks a concise summary of the ledger note and blueprint correlation for the archive’s audio log",
+        "emotion": "solemn documentation",
+        "camera_direction": "Close‑up on recorder microphone, then pull back to Marina’s face",
+        "visual_prompt": "Marina in teal blouse holding recorder, emergency lights, rain background, realistic, 16:9",
+        "index": 32,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Entry 03:17 am — Captain’s abort order aligns with structural failure at frame 42, rivet deviation 3 mm.",
+            "delivery": "Clear, measured, archival tone"
+          }
+        ],
+        "narration": "A permanent audio record ensures the truth survives any physical loss.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Marina’s wardrobe and glasses unchanged",
+          "Recorder model consistent"
+        ],
+        "transition": "Dissolve to Haruto discovering a concealed compartment"
+      },
+      {
+        "scene_title": "Hidden Compartment",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Emergency lights, dust motes illuminated",
+        "action": "Haruto runs his fingers along the underside of the reading table, feels a latch, pulls a shallow drawer revealing a sealed tin box",
+        "emotion": "curious anticipation",
+        "camera_direction": "Low angle tracking Haruto’s hand, then reveal of tin box",
+        "visual_prompt": "Haruto’s hand opening a hidden drawer, tin box visible, emergency lighting, realistic texture, 16:9",
+        "index": 33,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "A secondary cache — possibly the ship’s final logbook.",
+            "delivery": "Low, intrigued, controlled"
+          }
+        ],
+        "narration": "A concealed compartment hints at another layer of primary evidence.",
+        "characters_present": [
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Haruto’s jacket and orange stripe unchanged",
+          "Table and drawer consistent with earlier shots"
+        ],
+        "transition": "Cut to Marina approaching, same lighting"
+      },
+      {
+        "scene_title": "Joint Examination",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Emergency amber light, rain muffled",
+        "action": "Marina joins Haruto, they lift the tin lid together, revealing a water‑stained logbook; pages are legible enough to show a final position fix",
+        "emotion": "shared awe",
+        "camera_direction": "Over‑the‑shoulder two‑shot, slow zoom onto logbook pages",
+        "visual_prompt": "Two professionals illuminated by amber light, opening a tin to reveal a water‑stained logbook, realistic detail, 16:9",
+        "index": 34,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Final position — 42° 12′ N, 70° 45′ W. Matches the wreck site.",
+            "delivery": "Soft, reverent"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "And the timestamp: 03:22 am — five minutes after the abort order.",
+            "delivery": "Precise, confirming"
+          }
+        ],
+        "narration": "The logbook closes the temporal gap between command decision and hull collapse.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Both characters’ wardrobe and positions continuous",
+          "Logbook prop consistent with earlier description"
+        ],
+        "transition": "Cut to local official entering, door opening"
+      },
+      {
+        "scene_title": "Official Confrontation",
+        "location": "Archive Reading Room",
+        "time_of_day": "Early Morning",
+        "environment": "Emergency lights, door frame silhouettes a figure in a dark coat",
+        "action": "A town archivist official steps in, demands the documents; Marina and Haruto exchange a glance, Haruto steps forward, presents the sealed case, Marina holds the logbook",
+        "emotion": "controlled tension",
+        "camera_direction": "Medium wide, slight Dutch angle to convey unease, then settle to eye‑level",
+        "visual_prompt": "Three figures in emergency light, official in dark coat, Marina and Haruto holding cases, realistic, 16:9",
+        "index": 35,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "These belong to the historical record, not to any single authority.",
+            "delivery": "Firm, calm, diplomatic"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "We’ll submit copies to the municipal archive tomorrow. Originals stay secured.",
+            "delivery": "Authoritative, measured"
+          }
+        ],
+        "narration": "A standoff resolves with a commitment to transparency.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe and lighting unchanged",
+          "Props (cases, logbook) remain in hand"
+        ],
+        "transition": "Fade to dawn light spilling through windows as storm breaks"
+      },
+      {
+        "scene_title": "Decision to Publish",
+        "location": "Archive Reading Room",
+        "time_of_day": "Dawn",
+        "environment": "Morning sun breaks through clouds, golden light washes the room, rain stops",
+        "action": "Marina and Haruto pack the original documents into archival boxes, label them for the national maritime museum; they shake hands, a silent pact to release the findings",
+        "emotion": "hopeful resolution",
+        "camera_direction": "Slow pull back from close‑up of hands sealing boxes to wide two‑shot bathed in sunrise",
+        "visual_prompt": "Sunlit archive interior, two professionals sealing archival boxes, golden hour palette, realistic, 16:9",
+        "index": 36,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "The truth sails forward with the tide.",
+            "delivery": "Gentle, poetic, final"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "And the structure holds.",
+            "delivery": "Quiet confidence"
+          }
+        ],
+        "narration": "With evidence secured, the forgotten disaster finally receives its reckoning.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe colors unchanged, now illuminated by sunrise",
+          "Box designs match earlier protective cases"
+        ],
+        "transition": "End of sequence"
+      },
+      {
+        "scene_title": "Press Conference Announcement",
+        "location": "National Maritime Museum Press Room",
+        "time_of_day": "Morning",
+        "environment": "Brightly lit conference hall with rows of journalists, museum banners, and a podium bearing the museum logo",
+        "action": "Marina Voss steps to the podium, adjusts her glasses, and begins a prepared statement; Captain Haruto Silva stands beside her, arms crossed, nodding in support",
+        "emotion": "determined resolve",
+        "camera_direction": "Medium shot, slight push-in on Marina as she speaks; cut to two-shot of both speakers",
+        "visual_prompt": "Marina Voss in muted teal blouse, dark charcoal skirt, navy blazer; Captain Haruto Silva in charcoal technical jacket with orange accent stripe, grey trousers; podium, microphones, flashing camera lights",
+        "index": 37,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Today we release the final logbook of the SS Aurelia, confirming the true cause of its loss and honoring the 212 souls aboard.",
+            "delivery": "Clear, measured cadence with authoritative drop on 'true cause'"
+          }
+        ],
+        "narration": "",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe color palette unchanged",
+          "Lighting f-stop and Kelvin locked to prior archive shots",
+          "Audio levels within 3 dB of previous scenes"
+        ],
+        "transition": "Cut to"
+      },
+      {
+        "scene_title": "Media Coverage Montage",
+        "location": "Newsroom and Broadcast Studio",
+        "time_of_day": "Day",
+        "environment": "Fast‑paced edit of newspaper front pages, TV tickers, and online headlines scrolling",
+        "action": "Rapid succession of media assets displaying the headline 'Aurelia Mystery Solved' with archival footage of the wreck",
+        "emotion": "public awe",
+        "camera_direction": "Quick cuts, whip pans, and zoom-ins on headlines; no steady shot",
+        "visual_prompt": "Newspaper stacks, TV screens, laptop browsers; muted teal and charcoal color grading consistent with series palette",
+        "index": 38,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "Marina Voss (voice‑over): The story spread across continents within hours, reigniting debate on maritime safety standards.",
+        "characters_present": [],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Color grading matches established palette",
+          "Audio spectral profile identical to prior narration"
+        ],
+        "transition": "Cross dissolve"
+      },
+      {
+        "scene_title": "Descendant Contact",
+        "location": "Archive Reading Room",
+        "time_of_day": "Afternoon",
+        "environment": "Quiet reading room, sunlight filtering through tall windows onto a wooden desk",
+        "action": "Marina Voss opens a handwritten letter from a descendant of a crew member; she reads aloud, eyes glistening; Captain Haruto Silva leans against a shelf, listening",
+        "emotion": "poignant empathy",
+        "camera_direction": "Close‑up on letter, then medium shot of Marina's face; slow pull back to include Haruto",
+        "visual_prompt": "Marina in teal blouse, charcoal skirt; Haruto in charcoal jacket with orange stripe; aged paper letter, fountain pen, dust motes in light",
+        "index": 39,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "\"My great‑grandfather wrote of the night the sea took him. Your work gives his voice a shore.\"",
+            "delivery": "Soft, reverent tone, slight tremor on 'voice'"
+          }
+        ],
+        "narration": "",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe unchanged",
+          "Lighting consistent with earlier archive scenes",
+          "Eye‑line locked to primary window light"
+        ],
+        "transition": "Cut to"
+      },
+      {
+        "scene_title": "Archival Digitization",
+        "location": "Museum Conservation Lab",
+        "time_of_day": "Day",
+        "environment": "Sterile lab with overhead LED panels, flatbed scanner, climate‑controlled display case",
+        "action": "Captain Haruto Silva oversees the high‑resolution scanning of the water‑stained logbook; scanner light sweeps each page; metadata tags appear on monitor",
+        "emotion": "focused precision",
+        "camera_direction": "Overhead shot of scanner bed, then side profile of Haruto adjusting settings; slow dolly toward monitor",
+        "visual_prompt": "Haruto in charcoal technical jacket, orange accent; scanner glow, logbook pages, dual monitors showing TIFF files",
+        "index": 40,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "Captain Haruto Silva (voice‑over): Every fiber, ink bleed, and marginal note is captured at 1200 dpi for open‑access research.",
+        "characters_present": [
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Lab lighting fixed at 5600 K",
+          "Haruto wardrobe unchanged",
+          "Audio level matched to prior voice‑over"
+        ],
+        "transition": "Fade to"
+      },
+      {
+        "scene_title": "Public Exhibition Opening",
+        "location": "Museum Grand Gallery",
+        "time_of_day": "Evening",
+        "environment": "Dimmed gallery with spotlights on display cases, glass walls reflecting maritime paintings; attendees in formal wear",
+        "action": "Marina Voss leads a guided tour, gesturing to the logbook case; Captain Haruto Silva stands by a structural model of the Aurelia, explaining hull failure",
+        "emotion": "reverent curiosity",
+        "camera_direction": "Wide establishing shot, then tracking shot following Marina; cut to two‑shot at model",
+        "visual_prompt": "Marina in teal blouse, charcoal skirt, navy blazer; Haruto in charcoal jacket with orange stripe; display case with logbook, hull model, ambient gallery lighting",
+        "index": 41,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "This case holds the final coordinates — proof that human error, not myth, sealed their fate.",
+            "delivery": "Steady, articulate, slight emphasis on 'human error'"
+          }
+        ],
+        "narration": "",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe consistent",
+          "Gallery lighting locked to 3200 K for warm tone",
+          "Audio ambience at museum level"
+        ],
+        "transition": "Cut to"
+      },
+      {
+        "scene_title": "Academic Panel Discussion",
+        "location": "University Lecture Hall",
+        "time_of_day": "Day",
+        "environment": "Tiered seating, projection screen showing ship schematics, panel table with water glasses",
+        "action": "Marina Voss and Captain Haruto Silva sit on a panel with two historians; they field questions on methodology and implications",
+        "emotion": "intellectual exchange",
+        "camera_direction": "Two‑shot of panel, then close‑ups on each speaker as they respond; subtle rack focus",
+        "visual_prompt": "Marina in teal blouse, charcoal skirt; Haruto in charcoal jacket with orange stripe; projection of finite‑element analysis, audience silhouettes",
+        "index": 42,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "Our interdisciplinary approach — archival research paired with structural analysis — sets a new standard.",
+            "delivery": "Confident, measured, slight nautical inflection on 'standard'"
+          },
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "The hull stress modeling confirms the fracture propagated from a rivet defect, not external impact.",
+            "delivery": "Deep baritone, precise enunciation of 'rivet defect'"
+          }
+        ],
+        "narration": "",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe unchanged",
+          "Stage lighting 4000 K, consistent across cuts",
+          "Audio levels within 3 dB"
+        ],
+        "transition": "Cross dissolve"
+      },
+      {
+        "scene_title": "Policy Impact Meeting",
+        "location": "Maritime Safety Authority Conference Room",
+        "time_of_day": "Morning",
+        "environment": "Formal boardroom, large screen displaying regulatory flowchart, officials in suits",
+        "action": "Captain Haruto Silva presents the revised bulkhead inspection protocol; Marina Voss provides historical context; officials take notes",
+        "emotion": "urgent practicality",
+        "camera_direction": "Wide boardroom shot, then medium close‑up on Haruto at podium; cut to reaction shots of officials",
+        "visual_prompt": "Haruto in charcoal technical jacket, orange accent; Marina in teal blouse, charcoal skirt; presentation slides, conference table, name placards",
+        "index": 43,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Mandatory ultrasonic rivet scanning every 12 months will prevent a recurrence of the Aurelia failure mode.",
+            "delivery": "Authoritative, calm, deliberate pacing on 'mandatory'"
+          }
+        ],
+        "narration": "",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe consistent",
+          "Room lighting 5000 K, matched to prior indoor scenes",
+          "Audio spectral profile identical"
+        ],
+        "transition": "Cut to"
+      },
+      {
+        "scene_title": "Personal Reflection",
+        "location": "Archive Reading Room",
+        "time_of_day": "Late Afternoon",
+        "environment": "Same reading room as earlier, golden hour light slanting across dust‑filled air",
+        "action": "Marina Voss sits alone, fingertips tracing the edge of the logbook; she closes her eyes, breathing slowly",
+        "emotion": "quiet closure",
+        "camera_direction": "Static close‑up on Marina's hands, then slow pull back to full silhouette against window",
+        "visual_prompt": "Marina in teal blouse, charcoal skirt; logbook open, light dust motes, warm amber glow",
+        "index": 44,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "Marina Voss (internal monologue): The sea gave up its secret; our duty was to listen and tell it true.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe unchanged",
+          "Window light Kelvin locked to 3500 K",
+          "Audio silence floor consistent"
+        ],
+        "transition": "Fade to"
+      },
+      {
+        "scene_title": "Haruto's Field Test",
+        "location": "Modern Research Vessel Deck",
+        "time_of_day": "Day",
+        "environment": "Open deck with rolling sea, safety rails, ultrasonic scanner mounted on a crane",
+        "action": "Captain Haruto Silva directs crew to run the new rivet‑scan routine; he watches the real‑time data on a rugged tablet, nods approvingly",
+        "emotion": "confident validation",
+        "camera_direction": "Handheld wide shot of deck, then over‑shoulder on Haruto's tablet; slight sway with vessel motion",
+        "visual_prompt": "Haruto in charcoal technical jacket with orange stripe, safety‑colored boots; sea horizon, scanner arm, tablet display green checkmarks",
+        "index": 45,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Scan complete — all rivets within tolerance. Protocol ready for fleet‑wide rollout.",
+            "delivery": "Steady baritone, crisp on 'fleet‑wide'"
+          }
+        ],
+        "narration": "",
+        "characters_present": [
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe consistent",
+          "Daylight 5600 K, matched to prior outdoor continuity",
+          "Audio wind noise level constant"
+        ],
+        "transition": "Cut to"
+      },
+      {
+        "scene_title": "Community Memorial",
+        "location": "Coastal Memorial Park",
+        "time_of_day": "Sunset",
+        "environment": "Stone monument with names etched, wind‑blown flags, gathering of families and locals",
+        "action": "Marina Voss steps to the podium, places a single white rose on the monument, speaks to the crowd; Captain Haruto Silva stands respectfully behind her",
+        "emotion": "solemn remembrance",
+        "camera_direction": "Low angle on monument, then medium shot of Marina at podium; slow pan across faces",
+        "visual_prompt": "Marina in teal blouse, charcoal skirt, navy blazer; Haruto in charcoal jacket with orange stripe; sunset amber light, rose on stone, flags fluttering",
+        "index": 46,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "We honor each name not as a statistic, but as a life cut short by preventable failure.",
+            "delivery": "Gentle, resonant, slight pause after 'statistic'"
+          }
+        ],
+        "narration": "",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe unchanged",
+          "Sunset Kelvin 3000 K, consistent with prior golden hour",
+          "Audio ambience of waves and wind matched"
+        ],
+        "transition": "Cross dissolve"
+      },
+      {
+        "scene_title": "Final Archive Deposit",
+        "location": "National Archives Secure Vault",
+        "time_of_day": "Evening",
+        "environment": "Climate‑controlled vault, reinforced steel shelves, motion‑sensor lighting",
+        "action": "Marina Voss and Captain Haruto Silva place the original logbook into a nitrogen‑filled case, seal it, and share a firm handshake",
+        "emotion": "quiet triumph",
+        "camera_direction": "Static wide of vault, then close‑up on hands sealing case; cut to handshake medium shot",
+        "visual_prompt": "Marina in teal blouse, charcoal skirt; Haruto in charcoal jacket with orange stripe; vault lighting cool 4000 K, case glint",
+        "index": 47,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Wardrobe consistent",
+          "Vault lighting locked",
+          "Audio level of seal click at reference"
+        ],
+        "transition": "Fade to"
+      },
+      {
+        "scene_title": "Epilogue Narration",
+        "location": "Open Ocean Aerial",
+        "time_of_day": "Dawn",
+        "environment": "Drone footage of calm sea stretching to horizon, first light painting water gold",
+        "action": "No characters on screen; camera glides forward over water",
+        "emotion": "reflective hope",
+        "camera_direction": "Smooth drone push‑in, slow tilt up to sky",
+        "visual_prompt": "Endless ocean, dawn palette, subtle lens flare, no human figures",
+        "index": 48,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "Marina Voss (voice‑over): The Aurelia's story reminds us that every wreck holds a lesson — if we dare to listen, the sea will teach us to build safer passages.",
+        "characters_present": [],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Color grading matches series finale palette",
+          "Audio narration level identical to prior voice‑overs",
+          "No wardrobe concerns"
+        ],
+        "transition": "End"
+      },
+      {
+        "scene_title": "Quiet Study",
+        "location": "Marina's Home Office",
+        "time_of_day": "Evening",
+        "environment": "Warm amber desk lamp illuminates a cluttered wooden desk; shelves lined with maritime books; faint sound of distant waves through an open window",
+        "action": "Marina Voss sits at her desk, adjusts her glasses, traces the edge of a printed transcript with her index finger, then leans forward to type a final note on her laptop",
+        "emotion": "contemplative satisfaction",
+        "camera_direction": "Slow push-in from a medium wide shot to a close-up on Marina's hands and the document",
+        "visual_prompt": "Realistic 16:9 shot, muted teal blouse, dark charcoal skirt, natural wood accessories, soft golden lamp light, depth of field focusing on Marina's face and the paper",
+        "index": 49,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "The research ends, but the stories live on in every page she preserves.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Marina wears muted teal blouse and dark charcoal skirt per wardrobe palette",
+          "Desk lamp color temperature 3000K consistent with prior interior scenes",
+          "Camera eye-line locked to Marina's seated silhouette"
+        ],
+        "transition": "Cut"
+      },
+      {
+        "scene_title": "Safety Briefing",
+        "location": "Engineering Firm Conference Room",
+        "time_of_day": "Morning",
+        "environment": "Bright, neutral-toned room with large projection screen; subtle hum of HVAC; morning light filters through blinds",
+        "action": "Captain Haruto Silva stands beside a projected schematic, gestures with calibrated hand movements, taps fingertips on the screen to highlight load paths, then steps back to visualize the structure",
+        "emotion": "professional resolve",
+        "camera_direction": "Static wide shot, then subtle dolly left to follow Captain's movement across the screen",
+        "visual_prompt": "Realistic 16:9, Captain in charcoal technical jacket with muted orange accent stripe, neutral grey trousers, safety‑colored footwear accents, crisp projection graphics",
+        "index": 50,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Every joint, every weld must anticipate the sea's worst temper.",
+            "delivery": "Deep resonant baritone, steady pace, deliberate enunciation"
+          }
+        ],
+        "narration": "He translates hard‑won lessons into tomorrow's standards.",
+        "characters_present": [
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Captain's jacket retains charcoal base with orange accent per wardrobe palette",
+          "Lighting at 5600K matching previous on‑location engineering shoots",
+          "Camera maintains eye‑line to Captain's standing silhouette"
+        ],
+        "transition": "Cross dissolve"
+      },
+      {
+        "scene_title": "Classroom Exhibit",
+        "location": "Maritime History Classroom",
+        "time_of_day": "Midday",
+        "environment": "Sunlit classroom, walls adorned with maps and artifacts; children seated at desks, quiet anticipation",
+        "action": "Marina Voss walks between rows, places a replicated logbook page on a display easel, points to a passage, children lean in",
+        "emotion": "hopeful engagement",
+        "camera_direction": "Handheld gentle sway following Marina, then low-angle static on children's faces",
+        "visual_prompt": "Realistic 16:9, Marina in muted teal blouse, dark charcoal skirt, natural wood accessories, warm daylight, children diverse",
+        "index": 51,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "This entry shows how a single decision saved dozens.",
+            "delivery": "Clear modulated mid‑range, gentle cadence, authoritative drop on 'saved'"
+          }
+        ],
+        "narration": "The past becomes a lesson for the next generation.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Marina's wardrobe unchanged",
+          "Classroom lighting 5000K consistent with prior educational scenes",
+          "Camera eye‑line to Marina's standing silhouette"
+        ],
+        "transition": "Cut"
+      },
+      {
+        "scene_title": "Public Lecture",
+        "location": "University Auditorium",
+        "time_of_day": "Evening",
+        "environment": "Dimmed auditorium, single spotlight on stage, large screen behind; audience silhouettes",
+        "action": "Marina Voss stands at podium, clicks a remote, advances slides of recovered artifacts, pauses for effect, then closes with a quiet smile",
+        "emotion": "inspiring closure",
+        "camera_direction": "Slow zoom from wide stage view to medium close-up on Marina's face",
+        "visual_prompt": "Realistic 16:9, Marina in muted teal blouse, dark charcoal skirt, natural wood accessories, spotlight warm 3200K",
+        "index": 52,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "History is not static; it breathes through those who listen.",
+            "delivery": "Clear modulated mid‑range, gentle cadence, subtle nautical inflection on 'breathes'"
+          }
+        ],
+        "narration": "Her voice carries the weight of the deep into the hall.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Marina's wardrobe consistent",
+          "Spotlight color temperature locked",
+          "Camera maintains eye‑line to podium silhouette"
+        ],
+        "transition": "Fade to black"
+      },
+      {
+        "scene_title": "Design Review",
+        "location": "Shipyard Design Loft",
+        "time_of_day": "Afternoon",
+        "environment": "Industrial loft with large windows, steel beams, digital tables displaying hull models; faint clang of distant cranes",
+        "action": "Captain Haruto Silva leans over a holographic hull model, rotates it with gestures, taps a stress point, nods deliberately",
+        "emotion": "focused confidence",
+        "camera_direction": "Orbiting camera around the model, then settle on Captain's profile",
+        "visual_prompt": "Realistic 16:9, Captain in charcoal technical jacket with orange accent, neutral grey trousers, safety footwear, cool daylight 6000K",
+        "index": 53,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "Every curve now honors the lessons learned.",
+        "characters_present": [
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Captain's wardrobe unchanged",
+          "Loft lighting 6000K consistent with prior shipyard scenes",
+          "Camera orbit radius locked to maintain silhouette continuity"
+        ],
+        "transition": "Cross dissolve"
+      },
+      {
+        "scene_title": "Anniversary Memorial",
+        "location": "Coastal Memorial Park",
+        "time_of_day": "Dawn",
+        "environment": "Mist rising off the sea, soft pink‑orange sky, stone monument inscribed with names; gentle surf sound",
+        "action": "Marina Voss and Captain Haruto Silva stand side by side, each places a white rose on the monument, then stand in silent reverence",
+        "emotion": "solemn unity",
+        "camera_direction": "Static wide shot, slow tilt up to sky as roses rest",
+        "visual_prompt": "Realistic 16:9, Marina in muted teal blouse, dark charcoal skirt; Captain in charcoal jacket with orange accent; dawn light 3500K, mist volumetric",
+        "index": 54,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "Ten years later, the promise endures.",
+        "characters_present": [
+          "Marina Voss",
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Both characters' wardrobes per palette",
+          "Dawn color temperature locked",
+          "Camera eye‑line to standing silhouettes"
+        ],
+        "transition": "Fade to white"
+      },
+      {
+        "scene_title": "Digital Archive Launch",
+        "location": "National Archives Digital Lab",
+        "time_of_day": "Midday",
+        "environment": "Clean white lab, large monitors displaying the new online portal; soft server hum",
+        "action": "Marina Voss taps 'Publish' on a keyboard, screen shows confirmation, she exchanges a firm handshake with a lab technician (off‑screen)",
+        "emotion": "quiet triumph",
+        "camera_direction": "Close-up on hands and screen, then pull back to medium shot of Marina",
+        "visual_prompt": "Realistic 16:9, Marina in muted teal blouse, dark charcoal skirt, natural wood accessories, cool lab lighting 5000K",
+        "index": 55,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "The logbook now sails beyond walls.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Marina's wardrobe consistent",
+          "Lab lighting 5000K locked",
+          "Camera maintains eye‑line to seated silhouette"
+        ],
+        "transition": "Cut"
+      },
+      {
+        "scene_title": "Final Manuscript",
+        "location": "Marina's Home Office",
+        "time_of_day": "Night",
+        "environment": "Same warm desk lamp, now a single manuscript stack beside a cup of tea; quiet house",
+        "action": "Marina Voss places the final page on top, aligns edges, exhales, then closes the folder",
+        "emotion": "peaceful completion",
+        "camera_direction": "Static medium shot, slow push-in to the manuscript",
+        "visual_prompt": "Realistic 16:9, Marina in muted teal blouse, dark charcoal skirt, natural wood accessories, lamp 3000K",
+        "index": 56,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "The story finds its final harbor.",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Marina's wardrobe unchanged",
+          "Desk lamp color temperature consistent",
+          "Camera eye‑line locked"
+        ],
+        "transition": "Cross dissolve"
+      },
+      {
+        "scene_title": "Mentorship Session",
+        "location": "Engineering Firm Workshop",
+        "time_of_day": "Morning",
+        "environment": "Workbench with steel plates, tools, a young engineer (off‑screen) observing; bright overhead LEDs",
+        "action": "Captain Haruto Silva guides a junior's hand on a weld inspection gauge, explains load distribution, then steps back with a deliberate nod",
+        "emotion": "patient authority",
+        "camera_direction": "Over‑shoulder shot from Captain's perspective, then wide to include both",
+        "visual_prompt": "Realistic 16:9, Captain in charcoal technical jacket with orange accent, neutral grey trousers, safety footwear, LED 5600K",
+        "index": 57,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Captain Haruto Silva",
+            "line": "Feel the steel; it tells you where the stress lives.",
+            "delivery": "Deep resonant baritone, steady pace, deliberate enunciation"
+          }
+        ],
+        "narration": "Knowledge passes from hull to hand.",
+        "characters_present": [
+          "Captain Haruto Silva"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Captain's wardrobe consistent",
+          "Workshop lighting 5600K locked",
+          "Camera eye‑line to Captain's standing silhouette"
+        ],
+        "transition": "Fade to black"
+      },
+      {
+        "scene_title": "Ocean Sunrise",
+        "location": "Open Ocean Aerial",
+        "time_of_day": "Sunrise",
+        "environment": "Vast horizon, gentle waves catching first light; subtle lens flare",
+        "action": "Camera glides forward low over water, no characters, just the sea expanding",
+        "emotion": "reflective hope",
+        "camera_direction": "Smooth forward drone glide, slight upward tilt",
+        "visual_prompt": "Realistic 16:9 aerial, sunrise palette 3500K, volumetric mist, no human elements",
+        "index": 58,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "The tide turns, carrying every lesson forward.",
+        "characters_present": [],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Color grading matches scene 48 aerial",
+          "Camera movement speed consistent with prior ocean glide"
+        ],
+        "transition": "Cross dissolve"
+      },
+      {
+        "scene_title": "Closing Narration",
+        "location": "Studio Voiceover Booth",
+        "time_of_day": "Neutral",
+        "environment": "Sound‑treated booth, microphone, dim amber light",
+        "action": "Marina Voss sits at mic, reads final lines, then leans back, removes glasses",
+        "emotion": "gentle closure",
+        "camera_direction": "Static close-up on Marina's face, slow pull back to include mic",
+        "visual_prompt": "Realistic 16:9, Marina in muted teal blouse, dark charcoal skirt, natural wood accessories, booth amber 3000K",
+        "index": 59,
+        "duration_seconds": 10,
+        "dialogue": [
+          {
+            "speaker": "Marina Voss",
+            "line": "We honor the lost by navigating wiser waters.",
+            "delivery": "Clear modulated mid‑range, gentle cadence, authoritative drop on 'wiser'"
+          }
+        ],
+        "narration": "",
+        "characters_present": [
+          "Marina Voss"
+        ],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Marina's wardrobe consistent",
+          "Booth lighting locked",
+          "Camera eye‑line to seated silhouette"
+        ],
+        "transition": "Fade to black"
+      },
+      {
+        "scene_title": "Title Card",
+        "location": "Black Screen",
+        "time_of_day": "N/A",
+        "environment": "Pure black",
+        "action": "White serif title appears: 'Voices of the Deep — End', then fades out",
+        "emotion": "finality",
+        "camera_direction": "Static",
+        "visual_prompt": "Black 16:9 frame, white centered text, slow fade out",
+        "index": 60,
+        "duration_seconds": 10,
+        "dialogue": [],
+        "narration": "",
+        "characters_present": [],
+        "reference_asset_ids": [],
+        "continuity_constraints": [
+          "Font, color, animation style per standardized template"
+        ],
+        "transition": "End"
+      }
+    ],
+    "next_scene_index": 61,
+    "total_scene_count": 60,
+    "plan_progress_percent": 100,
+    "retry_scene_indices": []
+  }
+}

@@ -132,6 +132,10 @@ class FailureRecoveryTests(unittest.TestCase):
                      mock.patch.object(pipeline, "pick_topic", return_value=("history", "saved topic")) as pick_topic, \
                      mock.patch.object(pipeline, "make_script", return_value=script) as make_script, \
                      mock.patch.object(pipeline, "make_tts", side_effect=write_tts) as make_tts, \
+                     mock.patch.object(pipeline.content_safety, "inspect_image",
+                                       return_value={"safe": True, "findings": []}), \
+                     mock.patch.object(pipeline.content_safety, "inspect_scene_images",
+                                       return_value={"safe": True, "image_count": 6, "findings": []}), \
                      mock.patch.object(pipeline, "ffprobe_duration", return_value=1.0):
                     with mock.patch.object(pipeline, "scene_video",
                                            side_effect=RuntimeError("temporary render error")):
@@ -157,7 +161,7 @@ class FailureRecoveryTests(unittest.TestCase):
             finally:
                 sys.argv = original_argv
 
-    def test_upload_queue_stops_at_first_failed_video(self):
+    def test_upload_queue_continues_after_failed_video(self):
         with tempfile.TemporaryDirectory() as temp_dir:
             output = Path(temp_dir)
             for name in ("2026-12-01", "2026-12-02"):
@@ -165,7 +169,7 @@ class FailureRecoveryTests(unittest.TestCase):
             with mock.patch.object(server, "OUT", output), \
                  mock.patch.object(server, "upload_one", return_value=False) as upload:
                 self.assertEqual(server.upload_pending(), 0)
-            upload.assert_called_once()
+            self.assertEqual(upload.call_count, 2)
 
     def test_invalid_grant_keeps_video_pending_and_notifies_reconnect_action(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -187,6 +191,9 @@ class FailureRecoveryTests(unittest.TestCase):
                  mock.patch.object(server, "active_keys", return_value=[]), \
                  mock.patch.object(server, "nvidia_key", return_value=""), \
                  mock.patch.object(server, "freemodel_key", return_value=""), \
+                 mock.patch.object(server.content_safety, "inspect_scene_images", return_value={
+                     "safe": True, "image_count": 1, "findings": [],
+                 }), \
                  mock.patch.object(server, "notify_failure") as notify, \
                  mock.patch.dict(sys.modules, {"youtube": fake_youtube}):
                 result = server.upload_one(date_dir)

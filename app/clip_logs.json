@@ -1,0 +1,412 @@
+[
+  {
+    "time": 1795565974.4692283,
+    "message": "[clipping 4c4ffc71] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795565975.0085013,
+    "message": "[clipping 4c4ffc71] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795565975.0089734,
+    "message": "[clipping 4c4ffc71] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795565975.010834,
+    "message": "[clipping 4c4ffc71] Video 1 failed: yt-dlp is not installed or is not available on the server PATH"
+  },
+  {
+    "time": 1795565975.0114226,
+    "message": "[clipping 4c4ffc71] Video 1 failed: yt-dlp is not installed or is not available on the server PATH"
+  },
+  {
+    "time": 1795565975.0119667,
+    "message": "[clipping 4c4ffc71] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795567687.4711297,
+    "message": "[clipping 36f50c5e] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795567687.530708,
+    "message": "[clipping 36f50c5e] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795567687.5317166,
+    "message": "[clipping 36f50c5e] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795567689.0398996,
+    "message": "[clipping 36f50c5e] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies"
+  },
+  {
+    "time": 1795567689.040911,
+    "message": "[clipping 36f50c5e] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies"
+  },
+  {
+    "time": 1795567689.043374,
+    "message": "[clipping 36f50c5e] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795568360.6094804,
+    "message": "[clipping 29fa97c6] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795568360.8402743,
+    "message": "[clipping 29fa97c6] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795568360.8410304,
+    "message": "[clipping 29fa97c6] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795568361.7021315,
+    "message": "[clipping 29fa97c6] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies Upload an authorized YouTube cookies.txt from the Clipping Story page, then retry."
+  },
+  {
+    "time": 1795568361.7042267,
+    "message": "[clipping 29fa97c6] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies Upload an authorized YouTube cookies.txt from the Clipping Story page, then retry."
+  },
+  {
+    "time": 1795568361.7066946,
+    "message": "[clipping 29fa97c6] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795568541.3898146,
+    "message": "[clipping c5cb8650] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795568541.799455,
+    "message": "[clipping c5cb8650] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795568541.8003109,
+    "message": "[clipping c5cb8650] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795568545.6956232,
+    "message": "[clipping c5cb8650] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Requested format is not available. Use --list-formats for a list of available formats"
+  },
+  {
+    "time": 1795568545.6976464,
+    "message": "[clipping c5cb8650] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Requested format is not available. Use --list-formats for a list of available formats"
+  },
+  {
+    "time": 1795568545.702386,
+    "message": "[clipping c5cb8650] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795568809.6999023,
+    "message": "[clipping 324c048e] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795568811.5003712,
+    "message": "[clipping 324c048e] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795568811.501863,
+    "message": "[clipping 324c048e] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795568815.0361805,
+    "message": "[clipping 324c048e] [1/1] Preferred formats unavailable; retrying with the best available format..."
+  },
+  {
+    "time": 1795568818.3535547,
+    "message": "[clipping 324c048e] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Requested format is not available. Use --list-formats for a list of available formats"
+  },
+  {
+    "time": 1795568818.3543184,
+    "message": "[clipping 324c048e] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Requested format is not available. Use --list-formats for a list of available formats"
+  },
+  {
+    "time": 1795568818.3599825,
+    "message": "[clipping 324c048e] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795568860.0996642,
+    "message": "[clipping 618f7aa0] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795568860.3826706,
+    "message": "[clipping 618f7aa0] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795568860.3836584,
+    "message": "[clipping 618f7aa0] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795568863.8940454,
+    "message": "[clipping 618f7aa0] [1/1] Preferred formats unavailable; retrying with the best available format..."
+  },
+  {
+    "time": 1795568867.4773614,
+    "message": "[clipping 618f7aa0] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Requested format is not available. Use --list-formats for a list of available formats"
+  },
+  {
+    "time": 1795568867.4798105,
+    "message": "[clipping 618f7aa0] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Requested format is not available. Use --list-formats for a list of available formats"
+  },
+  {
+    "time": 1795568867.4892862,
+    "message": "[clipping 618f7aa0] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795591348.3491464,
+    "message": "[clipping e72faa1d] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795591348.3775253,
+    "message": "[clipping e72faa1d] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795591348.3788795,
+    "message": "[clipping e72faa1d] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795591350.1113873,
+    "message": "[clipping e72faa1d] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795591350.1125839,
+    "message": "[clipping e72faa1d] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795591350.1160023,
+    "message": "[clipping e72faa1d] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795591374.912207,
+    "message": "[clipping ced3a48d] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795591376.1340952,
+    "message": "[clipping ced3a48d] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795591376.1354234,
+    "message": "[clipping ced3a48d] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795591377.3413258,
+    "message": "[clipping ced3a48d] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795591377.3422968,
+    "message": "[clipping ced3a48d] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795591377.3463202,
+    "message": "[clipping ced3a48d] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795591419.049052,
+    "message": "[clipping 34831793] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795591419.3734312,
+    "message": "[clipping 34831793] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795591419.3746521,
+    "message": "[clipping 34831793] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795591420.5706224,
+    "message": "[clipping 34831793] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795591420.5719738,
+    "message": "[clipping 34831793] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795591420.576601,
+    "message": "[clipping 34831793] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795592449.0847247,
+    "message": "[clipping 4cb1d50f] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795592449.2569282,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795592449.2586055,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795592457.5541534,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 0%"
+  },
+  {
+    "time": 1795592457.581595,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 6%"
+  },
+  {
+    "time": 1795592457.5902045,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 12%"
+  },
+  {
+    "time": 1795592457.626575,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 24%"
+  },
+  {
+    "time": 1795592457.676357,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 48%"
+  },
+  {
+    "time": 1795592457.695999,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 60%"
+  },
+  {
+    "time": 1795592457.7588677,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 66%"
+  },
+  {
+    "time": 1795592457.7691615,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 72%"
+  },
+  {
+    "time": 1795592457.7905684,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 84%"
+  },
+  {
+    "time": 1795592458.0583549,
+    "message": "[clipping 4cb1d50f] [1/1] Downloading video: 99%"
+  },
+  {
+    "time": 1795592458.0662317,
+    "message": "[clipping 4cb1d50f] [1/1] Download complete; preparing video..."
+  },
+  {
+    "time": 1795592458.4556935,
+    "message": "[clipping 4cb1d50f] [1/1] Download complete; preparing video..."
+  },
+  {
+    "time": 1795592458.9435122,
+    "message": "[clipping 4cb1d50f] [1/1] Downloaded: OxMryH5LDFY.webm"
+  },
+  {
+    "time": 1795592458.9444814,
+    "message": "[clipping 4cb1d50f] [1/1] Transcribing audio..."
+  },
+  {
+    "time": 1795592470.5509365,
+    "message": "[clipping 4cb1d50f] Video 1 failed: open() got an unexpected keyword argument 'metadata_errors'"
+  },
+  {
+    "time": 1795592470.5552373,
+    "message": "[clipping 4cb1d50f] Video 1 failed: open() got an unexpected keyword argument 'metadata_errors'"
+  },
+  {
+    "time": 1795592470.5775168,
+    "message": "[clipping 4cb1d50f] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795617941.8708365,
+    "message": "[clipping f8e9a23c] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795617941.8724844,
+    "message": "[clipping f8e9a23c] Restarted failed job 4cb1d50f"
+  },
+  {
+    "time": 1795617943.725541,
+    "message": "[clipping f8e9a23c] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795617943.727288,
+    "message": "[clipping f8e9a23c] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795617955.4764066,
+    "message": "[clipping f8e9a23c] Video 1 failed: yt-dlp failed: ERROR: unable to download video data: HTTP Error 403: Forbidden"
+  },
+  {
+    "time": 1795617955.4780533,
+    "message": "[clipping f8e9a23c] Video 1 failed: yt-dlp failed: ERROR: unable to download video data: HTTP Error 403: Forbidden"
+  },
+  {
+    "time": 1795617955.4837642,
+    "message": "[clipping f8e9a23c] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795618683.6814125,
+    "message": "[clipping b8b73d81] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795618683.6827528,
+    "message": "[clipping b8b73d81] Restarted failed job f8e9a23c"
+  },
+  {
+    "time": 1795618683.8871818,
+    "message": "[clipping b8b73d81] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795618683.8915386,
+    "message": "[clipping b8b73d81] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795618685.1165135,
+    "message": "[clipping b8b73d81] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795618685.1181326,
+    "message": "[clipping b8b73d81] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795618685.1214533,
+    "message": "[clipping b8b73d81] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795618756.4314075,
+    "message": "[clipping 37ab9dbf] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795618756.4327815,
+    "message": "[clipping 37ab9dbf] Restarted failed job b8b73d81"
+  },
+  {
+    "time": 1795618757.164079,
+    "message": "[clipping 37ab9dbf] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795618757.165734,
+    "message": "[clipping 37ab9dbf] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795618758.431738,
+    "message": "[clipping 37ab9dbf] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795618758.4331806,
+    "message": "[clipping 37ab9dbf] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795618758.4364798,
+    "message": "[clipping 37ab9dbf] Done: 0 clips from 1 videos"
+  },
+  {
+    "time": 1795621024.764287,
+    "message": "[clipping 6f53af5c] Added to separate clipping queue (1 source video(s))"
+  },
+  {
+    "time": 1795621024.766288,
+    "message": "[clipping 6f53af5c] Restarted failed job 37ab9dbf"
+  },
+  {
+    "time": 1795621025.681964,
+    "message": "[clipping 6f53af5c] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795621025.6838486,
+    "message": "[clipping 6f53af5c] [1/1] Downloading video..."
+  },
+  {
+    "time": 1795621026.760136,
+    "message": "[clipping 6f53af5c] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies YouTube still rejected the request; refresh the authorized cookies file or use a source you can download directly."
+  },
+  {
+    "time": 1795621026.7618697,
+    "message": "[clipping 6f53af5c] Video 1 failed: yt-dlp failed: ERROR: [youtube] OxMryH5LDFY: Sign in to confirm you\u2019re not a bot. This helps protect our community. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exportin

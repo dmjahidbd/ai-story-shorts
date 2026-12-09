@@ -1,0 +1,687 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<link rel="icon" href="/static/favicon.svg" type="image/svg+xml">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI Story Studio</title>
+<link href="https://api.fontshare.com/v2/css?f[]=clash-display@400,500,600&f[]=satoshi@300,400,500,700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css?v=32">
+</head>
+<body>
+
+<!-- ============ SETUP WIZARD (optional — everything is also in the panel) ============ -->
+<div id="wizard" class="wizard hidden">
+  <div class="wizard-card">
+    <div class="wizard-head">
+      <div class="brand-mark" aria-hidden="true">▶</div>
+      <div class="grow">
+        <h1>Welcome to AI Story Shorts</h1>
+        <p class="muted small">Optional quick setup — you can skip it and do everything from the panel.</p>
+      </div>
+      <button id="wClose" class="btn btn-small" title="Close setup">Skip setup ✕</button>
+    </div>
+
+    <ol id="wizardSteps" class="wizard-steps">
+      <li class="on">1 · AI key</li>
+      <li>2 · YouTube</li>
+      <li>3 · Done</li>
+    </ol>
+
+    <div class="wstep" data-step="1">
+      <h2>Add an AI key for script writing</h2>
+      <p class="hint">Gemini has a free tier: get a key at
+        <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.
+        You can also use OpenAI or Claude, and add more keys later — if one fails, the next is used.</p>
+      <div class="key-add">
+        <select id="wKeyProvider">
+          <option value="gemini">Gemini</option>
+          <option value="openai">OpenAI</option>
+          <option value="anthropic">Claude</option>
+        </select>
+        <input id="wKey" type="text" placeholder="Paste API key">
+        <button id="wTestKey" class="btn btn-primary">Test & save</button>
+      </div>
+      <p id="wKeyMsg" class="hint"></p>
+      <ul id="wKeyList" class="key-list"></ul>
+      <div class="wrow">
+        <span></span>
+        <button class="btn btn-primary" data-goto="2">Continue</button>
+      </div>
+    </div>
+
+    <div class="wstep hidden" data-step="2">
+      <h2>Connect YouTube (optional)</h2>
+      <p class="hint">You need <strong>one</strong> <span class="mono">client_secret.json</span> for all your channels —
+        each channel is then a separate Google sign-in. One time, about 10 minutes:</p>
+      <ol class="hint steps-list">
+        <li>Open <a href="https://console.cloud.google.com" target="_blank" rel="noopener">console.cloud.google.com</a> → create a project</li>
+        <li>Enable <strong>YouTube Data API v3</strong></li>
+        <li>OAuth consent screen → add every Google account you'll sign in with as a <strong>test user</strong></li>
+        <li>Credentials → Create OAuth client ID → <strong>Desktop app</strong> → Download JSON → upload it here:</li>
+      </ol>
+      <div class="key-add two">
+        <input id="wSecret" type="file" accept=".json">
+        <button id="wUploadSecret" class="btn">Upload</button>
+      </div>
+      <p id="wSecretMsg" class="hint"></p>
+      <div class="key-add two">
+        <input id="wChannelName" type="text" placeholder="Channel name (e.g. History Shorts)">
+        <button id="wConnectYt" class="btn btn-primary">Add & sign in</button>
+      </div>
+      <p id="wYtMsg" class="hint"></p>
+      <div class="wrow">
+        <button class="btn" data-goto="1">Back</button>
+        <button class="btn btn-primary" data-goto="3">Continue</button>
+      </div>
+      <p class="hint">No channel yet? Just continue — videos are saved on your Mac and you can connect later.</p>
+    </div>
+
+    <div class="wstep hidden" data-step="3">
+      <h2>All set</h2>
+      <ul id="wChecklist" class="checklist"></ul>
+      <p class="hint">Set each channel's niche, language and schedule in the <strong>Channels</strong> section of the panel.</p>
+      <div class="wrow">
+        <button class="btn" data-goto="2">Back</button>
+        <button id="wFinish" class="btn btn-primary">Open the panel</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ MAIN PANEL ============ -->
+<header class="topbar">
+  <div class="topbar-row">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true">▶</div>
+      <div>
+        <h1>AI Story Studio</h1>
+        <p class="brand-sub">Faceless video studio</p>
+      </div>
+    </div>
+    <div class="top-status">
+      <button id="globalRunBtn" class="btn btn-primary btn-run" title="Start/Resume generation">▶ Run</button>
+      <button id="globalPauseBtn" class="btn btn-danger btn-pause hidden" title="Pause generation">⏸ Pause</button>
+      <span id="statusPill" class="pill pill-idle">idle</span>
+      <span id="runInfo" class="muted small"></span>
+      <span id="pauseReason" class="pause-reason hidden"></span>
+      <button id="themeToggle" class="btn btn-small" title="Toggle dark/light theme">🌙 Theme</button>
+      <button id="openSettings" class="btn btn-small">⚙ Settings</button>
+      <button id="openWizard" class="btn btn-small">Setup guide</button>
+      <a href="/logout" id="logoutLink" class="btn btn-small">Log out</a>
+    </div>
+  </div>
+  <!-- Navigation Menu -->
+  <nav class="nav-menu">
+    <button class="nav-item active" data-page="home">🏠 Home</button>
+    <button class="nav-item" data-page="shorts">📱 Shorts</button>
+    <button class="nav-item" data-page="longvideo">🎬 Long Video</button>
+    <button class="nav-item" data-page="socialmedia">📲 Social Media</button>
+    <button class="nav-item" data-page="clipping">🎞 Clipping Story</button>
+    <button class="nav-item" data-page="charactervideo">🎭 Character Videos</button>
+  </nav>
+</header>
+
+<div id="alert" class="alert hidden"></div>
+
+<!-- ==================== HOME PAGE ==================== -->
+<div id="page-home" class="page active">
+<section class="main-section">
+  <div class="section-header">
+    <h2>🏠 Dashboard</h2>
+    <p class="hint">Overview of your studio activity, queue, videos, and channel status.</p>
+  </div>
+
+  <!-- Usage & Statistics -->
+  <div class="card card-usage">
+    <h3>Usage Today</h3>
+    <div class="usage-grid">
+      <div class="usage-item">
+        <span class="usage-num" id="uApi">—</span>
+        <span class="usage-label">AI requests</span>
+        <span class="usage-sub muted" id="uApiSub"></span>
+      </div>
+      <div class="usage-item">
+        <span class="usage-num" id="uYt">—</span>
+        <span class="usage-label">YouTube uploads</span>
+        <span class="usage-sub muted">today</span>
+      </div>
+      <div class="usage-item">
+        <span class="usage-num" id="uVideos">—</span>
+        <span class="usage-label">Total videos</span>
+        <span class="usage-sub muted" id="uVideosSub"></span>
+      </div>
+      <div class="usage-item">
+        <span class="usage-num" id="statPending">0</span>
+        <span class="usage-label">Pending upload</span>
+        <span class="usage-sub muted">ready</span>
+      </div>
+      <div class="usage-item">
+        <span class="usage-num" id="statChannels">0</span>
+        <span class="usage-label">Channels</span>
+        <span class="usage-sub muted" id="statChannelsSub"></span>
+      </div>
+      <div class="usage-item">
+        <span class="usage-num" id="statSuccessRate">—</span>
+        <span class="usage-label">Success rate</span>
+        <span class="usage-sub muted" id="statSuccessSub"></span>
+      </div>
+    </div>
+    <ul id="uKeyRows" class="usage-keys"></ul>
+  </div>
+
+  <!-- Channel Quota Summary -->
+  <div class="card card-quota">
+    <h3>Channel Quota</h3>
+    <div style="overflow-x:auto;">
+      <table class="quota-summary">
+        <thead>
+          <tr><th>Channel</th><th>Niche</th><th>Language</th><th>Plan/Day</th><th>Done</th><th>Pending</th><th>Generating</th><th>Connected</th><th>Progress</th><th>Next upload</th></tr>
+        </thead>
+        <tbody id="quotaRows"></tbody>
+      </table>
+    </div>
+    <p id="quotaEmpty" class="hint hidden">No channels configured.</p>
+  </div>
+
+  <!-- Queue -->
+  <div class="card card-queue">
+    <h3>Queue <span id="queueCount" class="muted small"></span></h3>
+    <div class="scroll-container" id="queueScrollContainer">
+      <div class="scroll-handle" id="queueScrollHandle">↕</div>
+      <div class="scroll-content" id="queueScrollContent">
+        <table>
+          <thead>
+            <tr><th>#</th><th>Channel</th><th>Type</th><th>Status</th><th>Estimated time</th><th>Progress</th><th>Priority</th><th>Action</th></tr>
+          </thead>
+          <tbody id="queueRows"></tbody>
+        </table>
+        <p id="queueEmpty" class="hint hidden">No videos in queue.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Videos -->
+  <div class="card card-videos">
+    <h3>Videos <span id="videoCount" class="muted small"></span></h3>
+    <div class="scroll-container" id="videoScrollContainer">
+      <div class="scroll-handle" id="videoScrollHandle">↕</div>
+      <div class="scroll-content" id="videoScrollContent">
+        <table>
+          <thead>
+            <tr><th>Made</th><th>Title</th><th class="num">Length</th><th>Time</th><th>YouTube</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody id="videoRows"></tbody>
+        </table>
+        <p id="videoEmpty" class="hint hidden">No videos yet.</p>
+      </div>
+    </div>
+  </div>
+
+  <!-- Studio Log -->
+  <div class="card card-log">
+    <h3>Studio Log</h3>
+    <div class="scroll-container" id="logScrollContainer">
+      <div class="scroll-handle" id="logScrollHandle">↕</div>
+      <div class="scroll-content" id="logScrollContent">
+        <pre id="logBox"></pre>
+      </div>
+    </div>
+  </div>
+</section>
+</div>
+
+<!-- ==================== SHORTS PAGE ==================== -->
+<div id="page-shorts" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>📱 Shorts / Reels</h2>
+    <p class="hint">Manage your short-form video channels. Each channel auto-generates and uploads short videos on schedule.</p>
+  </div>
+
+  <!-- Channels List -->
+  <div class="card card-channels">
+    <div class="card-header-row">
+      <h3>Channels</h3>
+      <div class="key-add add-channel">
+        <input id="newChannelName" type="text" placeholder="New channel name">
+        <select id="newChannelType">
+          <option value="yt">YouTube channel</option>
+          <option value="local">Save on Mac only</option>
+        </select>
+        <button id="addChannel" class="btn btn-primary">+ Add channel</button>
+      </div>
+    </div>
+    <p class="hint">Each channel has its own niche, language and schedule. Videos made for a channel are uploaded to that channel.</p>
+    <div id="channelCards"></div>
+    <p id="channelMsg" class="hint"></p>
+  </div>
+</section>
+</div>
+
+<!-- ==================== LONG VIDEO PAGE ==================== -->
+<div id="page-longvideo" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>🎬 Long Video Generation</h2>
+    <p class="hint">Manage long-form video channels. Each channel generates videos with parallel scenes for faster production.</p>
+  </div>
+
+  <!-- Long Video Channels List -->
+  <div class="card card-channels">
+    <div class="card-header-row">
+      <h3>Long Video Channels</h3>
+      <div class="key-add add-channel">
+        <input id="newLongChannelName" type="text" placeholder="New channel name">
+        <select id="newLongChannelType">
+          <option value="yt">YouTube channel</option>
+          <option value="local">Save on Mac only</option>
+        </select>
+        <button id="addLongChannel" class="btn btn-primary">+ Add channel</button>
+      </div>
+    </div>
+    <p class="hint">Each long video channel has its own niche, scenes, voice and schedule. All scenes generate in parallel.</p>
+    <div id="longChannelCards"></div>
+    <p id="longChannelMsg" class="hint"></p>
+  </div>
+
+</section>
+</div>
+
+<!-- ==================== SOCIAL MEDIA PAGE ==================== -->
+<div id="page-socialmedia" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>📲 Social Media</h2>
+    <p class="hint">Connect your social media accounts and link them to YouTube channels for auto-posting after upload.</p>
+  </div>
+
+  <!-- Meta App Settings -->
+  <div class="card">
+    <h3>Meta App Credentials</h3>
+    <p class="hint">Required for Instagram and Facebook posting. Get your App ID and Secret from <a href="https://developers.facebook.com" target="blank">developers.facebook.com</a>.</p>
+    <div class="field">
+      <label for="smMetaAppId">Meta App ID</label>
+      <input id="smMetaAppId" type="text" placeholder="Get from developers.facebook.com">
+    </div>
+    <div class="field">
+      <label for="smMetaAppSecret">Meta App Secret</label>
+      <input id="smMetaAppSecret" type="text" placeholder="App secret">
+    </div>
+    <button id="smSaveMeta" class="btn btn-primary">Save Meta credentials</button>
+    <p id="smMetaMsg" class="hint"></p>
+    <p id="smMetaStatus" class="tag-connected hidden">✓ Meta credentials configured</p>
+  </div>
+
+  <!-- Instagram Accounts -->
+  <div class="card">
+    <div class="card-header-row">
+      <h3>📸 Instagram Accounts <span id="smIgCount" class="muted small hidden"></span></h3>
+      <button id="smConnectInstagram" class="btn btn-primary" disabled>+ Add Instagram (unavailable)</button>
+    </div>
+    <p class="hint">You can add multiple Instagram accounts. Click "+ Add Instagram" to connect another account.</p>
+    <div id="smInstagramList"></div>
+    <p id="smInstagramEmpty" class="hint">Instagram posting is not available yet — the Instagram product is not enabled in your Meta app. You can connect Facebook Pages instead.</p>
+  </div>
+
+  <!-- Facebook Accounts -->
+  <div class="card">
+    <div class="card-header-row">
+      <h3>👍 Facebook Pages <span id="smFbCount" class="muted small hidden"></span></h3>
+      <button id="smConnectFacebook" class="btn btn-primary">+ Add Facebook</button>
+    </div>
+    <p class="hint">You can add multiple Facebook Pages. Click "+ Add Facebook" to connect another page.</p>
+    <div id="smFacebookList"></div>
+    <p id="smFacebookEmpty" class="hint">No Facebook Pages connected yet. Click "+ Add Facebook" to add your first one.</p>
+  </div>
+
+  <!-- TikTok Settings -->
+  <div class="card">
+    <h3>🎵 TikTok Posting</h3>
+    <p class="hint small">Save your TikTok Developer credentials to enable TikTok posting.</p>
+    <div class="field">
+      <label>TikTok Client Key</label>
+      <input type="text" id="tiktokKey" placeholder="aw78...">
+    </div>
+    <div class="field">
+      <label>TikTok Client Secret</label>
+      <input type="password" id="tiktokSecret" placeholder="Your secret">
+    </div>
+    <div class="row" style="gap:8px;align-items:center">
+      <button id="saveTikTokSettings" class="btn btn-primary">Save TikTok credentials</button>
+      <span id="tiktokStatus" class="hint small"></span>
+    </div>
+  </div>
+
+  <!-- TikTok Accounts -->
+  <div class="card">
+    <div class="card-header-row">
+      <h3>🎵 TikTok Accounts <span id="smTikTokCount" class="badge" style="display:none"></span></h3>
+      <button id="smConnectTikTok" class="btn btn-primary">+ Add TikTok</button>
+    </div>
+    <p class="hint small">Connect your TikTok account for auto-posting after YouTube upload.</p>
+    <div id="smTikTokList"></div>
+    <p id="smTikTokEmpty" class="hint">No TikTok accounts connected yet.</p>
+  </div>
+
+  <!-- Linking Section -->
+  <div class="card">
+    <h3>🔗 Link Social Accounts to YouTube Channels</h3>
+    <p class="hint">Choose which social media accounts each YouTube channel should post to after uploading.</p>
+    <div id="smLinkingList"></div>
+    <p id="smLinkingEmpty" class="hint hidden">No YouTube channels found. Add channels on the Shorts or Long Video pages first.</p>
+  </div>
+
+</section>
+</div>
+
+<!-- ==================== CLIPPING STORY PAGE ==================== -->
+<div id="page-clipping" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>🎞 Clipping Story</h2>
+    <p class="hint">Choose a source video file or public URL in a clipping channel. Per link, choose face-aware auto-reframing, original/processed speaker audio, optional library music, and a fade/flash effect. Voice options are sound treatments, not voice cloning. Only clip videos you own or have permission to reuse.</p>
+  </div>
+
+  <div class="card">
+    <h3>🔐 Optional YouTube cookies for URL downloads</h3>
+    <p class="hint">Upload a Netscape-format cookies.txt exported from your own signed-in YouTube browser session if YouTube blocks a URL download. Cookies are stored privately on this server. This may still not bypass YouTube’s VPS bot checks; uploading a source video file is the reliable alternative.</p>
+    <div class="field">
+      <label for="clipCookiesFile">YouTube cookies.txt (maximum 2 MB)</label>
+      <input id="clipCookiesFile" type="file" accept=".txt,text/plain">
+    </div>
+    <button id="uploadClipCookies" class="btn btn-small">Upload cookies</button>
+    <button id="removeClipCookies" class="btn btn-small btn-ghost">Remove saved cookies</button>
+    <span id="clipCookiesStatus" class="hint">Checking cookie status…</span>
+  </div>
+
+  <!-- Active Clip Jobs -->
+  <div class="card">
+    <h3>⏳ Live Clipping Progress <span class="muted small">(updates every 5 seconds)</span></h3>
+    <div id="clipJobList"></div>
+    <p id="clipJobEmpty" class="hint">No clipping jobs yet. Select a source file or public URL in a clipping channel and click “Clip now.”</p>
+  </div>
+
+  <div class="card">
+    <h3>📥 Clipping Generation Queue</h3>
+    <div id="clipQueueList"></div>
+    <p id="clipQueueEmpty" class="hint">No clipping jobs waiting to start.</p>
+  </div>
+
+  <div class="card">
+    <h3>🗓️ Clipping Upload Schedule</h3>
+    <p class="hint">This is separate from the Shorts and Long Video upload queues.</p>
+    <p id="clipUploadMsg" class="hint" aria-live="polite"></p>
+    <div id="clipUploadQueue"></div>
+    <p id="clipUploadQueueEmpty" class="hint">No clips waiting for upload.</p>
+  </div>
+
+  <div class="card">
+    <h3>📜 Clipping Activity Log</h3>
+    <div id="clipLogList" class="clip-log-list"></div>
+    <p id="clipLogEmpty" class="hint">Clipping events will appear here.</p>
+  </div>
+
+  <!-- Clipping Channels -->
+  <div class="card">
+    <div class="card-header-row">
+      <h3>📺 Clipping Channels</h3>
+      <div style="display:flex;gap:8px;align-items:center">
+        <input id="newClipChannelName" type="text" placeholder="Channel name" style="width:180px">
+        <button id="addClipChannel" class="btn btn-primary">+ Add channel</button>
+      </div>
+    </div>
+    <p id="clipChannelMsg" class="hint"></p>
+    <div id="clipChannelCards"></div>
+  </div>
+
+  <!-- Completed Clips -->
+  <div class="card card-videos">
+    <h3>✅ Completed Clips <span id="clipVideoCount" class="muted small"></span></h3>
+    <div class="scroll-container" id="clipVideoScrollContainer">
+      <div class="scroll-handle" id="clipVideoScrollHandle">↕</div>
+      <div class="scroll-content" id="clipVideoScrollContent">
+        <table>
+          <thead>
+            <tr><th>Made</th><th>Title</th><th>Length</th><th>Source</th><th>Schedule</th><th>Status</th><th>Action</th></tr>
+          </thead>
+          <tbody id="clipVideoRows"></tbody>
+        </table>
+        <p id="clipVideoEmpty" class="hint hidden">No clips yet.</p>
+      </div>
+    </div>
+  </div>
+
+</section>
+</div>
+
+<!-- ==================== CHARACTER VIDEOS PAGE ==================== -->
+<div id="page-charactervideo" class="page">
+<section class="main-section">
+  <div class="section-header">
+    <h2>🎭 Character Videos</h2>
+    <p class="hint">Set up each character-video channel once: choose a niche, story rules, style, voice, and a connected destination. Profiles, jobs, files, progress, and logs stay separate from Shorts, Long Video, and Clipping.</p>
+    <p class="hint"><strong>Compute limit:</strong> this CPU-only VPS cannot realistically host cinematic video-generation weights. Use a compatible remote API or a user-started free GPU worker; generation is blocked unless the real model passes live capability and cost checks.</p>
+    <button id="cvOpenModelSettings" class="btn btn-small">⚙ Configure model/API in Settings</button>
+  </div>
+
+  <div class="card">
+    <h3>👤 Saved character profiles</h3>
+    <p class="hint">Choose <strong>▶ Generate now</strong> on a saved profile, or complete the form below and choose <strong>Save &amp; Generate now</strong>. New profiles and copies appear at the end of this list.</p>
+    <div id="cvProfileList"></div>
+    <p id="cvProfileEmpty" class="hint">No character profiles saved yet. Create your first profile in the form below.</p>
+  </div>
+
+  <div class="card">
+    <h3>📝 Create / edit production profile</h3>
+    <p class="hint">A profile is independent from a Shorts channel. Save its settings once; enable automatic generation to let its separate worker prepare videos to the daily target.</p>
+    <form id="cvProfileForm">
+      <input id="cvProfileId" type="hidden">
+      <div class="cv-form-grid">
+        <div class="field"><label for="cvProfileName">Profile name</label><input id="cvProfileName" maxlength="100" required placeholder="e.g. The Lighthouse Drama"></div>
+        <div class="field"><label for="cvNiche">Story niche</label><select id="cvNiche" required></select></div>
+        <div class="field"><label for="cvDailyTarget">Videos to prepare per day</label><input id="cvDailyTarget" type="number" min="1" max="20" value="1" required></div>
+        <div class="field"><label for="cvRuntime">Target runtime (minutes)</label><input id="cvRuntime" type="number" min="1" max="60" value="10" required></div>
+        <div class="field"><label for="cvSceneDuration">Scene duration (seconds)</label><input id="cvSceneDuration" type="number" min="2" max="60" value="10" required></div>
+        <div class="field"><label for="cvAspectRatio">Aspect ratio</label><select id="cvAspectRatio"><option value="16:9">16:9 cinematic</option><option value="9:16">9:16 vertical</option><option value="1:1">1:1 square</option></select></div>
+        <div class="field"><label for="cvVisualStyle">Visual style</label><select id="cvVisualStyle"></select></div>
+        <div class="field"><label for="cvLanguage">Language</label><select id="cvLanguage"></select></div>
+        <div class="field"><label for="cvVoice">Narration voice</label><select id="cvVoice"></select></div>
+        <div class="field"><label for="cvVoiceTreatment">Voice treatment</label><select id="cvVoiceTreatment"></select></div>
+      </div>
+      <div id="cvCustomNicheField" class="field hidden"><label for="cvCustomNiche">Custom niche description</label><textarea id="cvCustomNiche" rows="2" maxlength="1000" placeholder="Describe the themes and subject matter for this channel."></textarea></div>
+      <fieldset class="cv-publishing-settings">
+        <legend>📤 Video publishing</legend>
+        <p class="hint small">Choose which connected account receives this profile’s completed videos. Leave it as review-only to keep videos private in this studio.</p>
+        <div class="field"><label for="cvDestination">Connected publishing destination</label><select id="cvDestination"><option value="none|">Review only — no upload</option></select></div>
+        <label class="check"><input type="checkbox" id="cvAutoPublish"> Allow automatic publishing to this destination without manual preview approval</label>
+        <p class="hint small">Otherwise, open the rendered preview in the job list, approve it, then choose <strong>Publish now</strong> or set a publishing date and time.</p>
+      </fieldset>
+      <div class="cv-automation-options">
+        <label class="check"><input type="checkbox" id="cvAutoGenerate"> Automatically create and generate videos up to this profile's daily target</label>
+      </div>
+      <div class="field"><label for="cvCharacterDescription">Character bible and continuity details</label><textarea id="cvCharacterDescription" rows="5" maxlength="6000" placeholder="Appearance, age, voice qualities, personality, wardrobe, mannerisms, relationships, and facts that must remain consistent."></textarea></div>
+      <div class="field"><label for="cvStoryInstructions">Story and scene instructions</label><textarea id="cvStoryInstructions" rows="5" maxlength="10000" placeholder="Genre, plot, emotional arc, setting, action, camera language, dialogue, pacing, ending, and any constraints."></textarea></div>
+      <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
+        <button id="cvSaveProfile" type="submit" class="btn">Save profile</button>
+        <button id="cvSaveGenerate" type="submit" class="btn btn-primary">▶ Save &amp; Generate now</button>
+        <button id="cvNewProfile" type="button" class="btn btn-ghost">New profile</button>
+        <button id="cvManageShorts" type="button" class="btn btn-small">Connect/manage YouTube channels</button>
+        <button id="cvManageSocial" type="button" class="btn btn-small">Connect/manage social accounts</button>
+        <span id="cvProfileMessage" class="hint" aria-live="polite"></span>
+      </div>
+    </form>
+    <div id="cvReferenceManager" class="cv-reference-manager">
+      <h4>Authorized character / voice references</h4>
+      <p class="hint small">Upload reference images and voice samples you own or have permission and consent to use. Uploads are stored privately and are not sent to a provider until a supported backend is explicitly selected.</p>
+      <div class="cv-reference-upload">
+        <select id="cvReferenceKind"><option value="image">Character image</option><option value="audio">Voice sample</option></select>
+        <input id="cvReferenceFile" type="file" accept="image/jpeg,image/png,image/webp,audio/*">
+        <input id="cvReferenceCharacter" type="text" maxlength="120" placeholder="Character name (blank = shared reference)">
+        <label class="check"><input type="checkbox" id="cvReferenceAuthorized"> I own or am authorized to use this image/audio</label>
+        <button id="cvUploadReference" type="button" class="btn btn-small">Upload reference</button>
+      </div>
+      <p id="cvReferenceMessage" class="hint" aria-live="polite"></p>
+      <div id="cvReferenceList"></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h3>🎬 Character-video jobs and scene progress</h3>
+    <div id="cvJobList"></div>
+    <p id="cvJobEmpty" class="hint">No jobs yet. Save a profile, then choose Generate now or enable its daily automatic generation target.</p>
+  </div>
+
+  <div class="card">
+    <h3>📜 Character-video activity log</h3>
+    <div id="cvLogList" class="cv-log-list"></div>
+    <p id="cvLogEmpty" class="hint">Character-video events will appear here; these logs are separate from Studio and Clipping logs.</p>
+  </div>
+</section>
+</div>
+
+<!-- SETTINGS PANEL (collapsible overlay) -->
+<div id="settingsPanel" class="settings-panel hidden">
+  <div class="settings-overlay"></div>
+  <div class="settings-drawer">
+    <div class="settings-header">
+      <h2>Settings</h2>
+      <button id="closeSettings" class="btn btn-small">✕</button>
+    </div>
+    <div class="settings-scroll">
+      <div class="card">
+        <h2>Run now</h2>
+        <div class="field">
+          <label for="runChannel">Channel</label>
+          <select id="runChannel"></select>
+        </div>
+        <button id="generateBtn" class="btn btn-primary btn-lg">Generate video now</button>
+        <button id="cancelBtn" class="btn btn-danger btn-ghost hidden">Cancel generation</button>
+        <button id="uploadBtn" class="btn btn-ghost">Upload pending videos</button>
+        <p id="runMsg" class="hint"></p>
+      </div>
+
+      <div class="card">
+        <h2>AI providers</h2>
+        <div class="field">
+          <label for="scriptProvider">Script writing</label>
+          <select id="scriptProvider"></select>
+          <label class="check"><input type="checkbox" id="scriptFallback"> If it fails, try my other providers</label>
+        </div>
+        <details class="adv">
+          <summary>Script models</summary>
+          <div class="field"><label for="mGemini">Gemini model (comma-separated for multiple)</label><input id="mGemini" type="text" placeholder="e.g. gemini-2.5-flash,gemini-2.0-flash"></div>
+          <div class="field"><label for="mOpenai">OpenAI model</label><input id="mOpenai" type="text"></div>
+          <div class="field"><label for="mAnthropic">Claude model</label><input id="mAnthropic" type="text"></div>
+          <div class="field"><label for="mOpenrouter">OpenRouter model (free tier)</label><input id="mOpenrouter" type="text" placeholder="e.g. meta-llama/llama-3.3-70b-instruct:free"></div>
+        </details>
+        <div class="field">
+          <label for="imageProvider">Images</label>
+          <select id="imageProvider"></select>
+          <p class="hint">If AI images fail, the studio falls back to stock photos automatically.</p>
+        </div>
+        <details class="adv">
+          <summary>Image models</summary>
+          <div class="field"><label for="iPollinations">Pollinations model</label><input id="iPollinations" type="text"></div>
+          <div class="field"><label for="iGemini">Gemini image model</label><input id="iGemini" type="text"></div>
+          <div class="field"><label for="iOpenai">OpenAI image model</label><input id="iOpenai" type="text"></div>
+        </details>
+        <div class="field">
+          <label for="renderBackend">Video rendering (captions + final video)</label>
+          <select id="renderBackend"></select>
+          <p id="renderInfo" class="hint"></p>
+        </div>
+        <details class="adv" id="remoteBox">
+          <summary>My own render server (VPS)</summary>
+          <div class="field"><label for="remoteUrl">Server URL</label>
+            <input id="remoteUrl" type="text" placeholder="http://my-vps-ip:8100"></div>
+          <div class="field"><label for="remoteToken">Access token</label>
+            <input id="remoteToken" type="text" placeholder="leave empty to keep the saved token"></div>
+          <button id="testRemote" class="btn btn-small">Test server</button>
+          <p class="hint">Set it up with <span class="mono">vps/render_server.py</span> — see <span class="mono">vps/README.md</span>.</p>
+        </details>
+        <div class="field">
+          <label for="musicMode">Background music</label>
+          <select id="musicMode"></select>
+          <label for="musicVolume" class="small">Music volume (%, ducks under the voice)</label>
+          <input id="musicVolume" type="number" min="0" max="60" step="1">
+        </div>
+        <details class="adv"><summary>My music tracks</summary>
+          <p class="hint">Upload royalty-free tracks (e.g. YouTube Audio Library, Pixabay Music). A random one is used per video.</p>
+          <ul id="musicList" class="key-list"></ul>
+          <div class="row"><input id="musicFile" type="file" accept="audio/*" multiple>
+            <button id="musicUpload" class="btn btn-small">Upload</button></div>
+          <p id="musicMsg" class="hint"></p>
+        </details>
+        <button id="saveAi" class="btn btn-primary">Save AI settings</button>
+        <p id="aiMsg" class="hint"></p>
+      </div>
+
+      <div id="cvProviderSettings" class="card">
+        <h2>Character-video model / API setup</h2>
+        <p class="hint">Separate from Shorts and Long Video providers. Add an OpenRouter key only if you choose to use it; free-only mode rejects paid or unknown prices. Save a model only after checking live capabilities and costs.</p>
+        <p class="hint"><strong>VPS limitation:</strong> this CPU-only VPS cannot realistically run cinematic video-generation weights. No model is installed locally. Free GPU workers must be explicitly started and are not continuously available.</p>
+        <div class="cv-provider-row">
+          <div class="field"><label for="cvOpenRouterKey">OpenRouter video API key (optional)</label><input id="cvOpenRouterKey" type="password" autocomplete="new-password" placeholder="Leave blank to keep saved key"></div>
+          <div class="field"><label for="cvModelSelect">Selected video model</label><select id="cvModelSelect"><option value="">Check live models first</option></select></div>
+          <div class="field"><label for="cvPublicBaseUrl">Public HTTPS base URL for temporary references</label><input id="cvPublicBaseUrl" type="url" placeholder="https://studio.example.com"></div>
+          <label class="check"><input type="checkbox" id="cvAllowPaid"> Allow billable video models</label>
+          <label class="check"><input type="checkbox" id="cvPaidConfirm"> I explicitly accept that billable requests may charge my account</label>
+        </div>
+        <button id="cvSaveProvider" class="btn btn-primary btn-small">Save model/API settings</button>
+        <button id="cvClearApiKey" class="btn btn-danger btn-ghost btn-small">Remove OpenRouter key</button>
+        <button id="cvRefreshModels" class="btn btn-small">Check live models and prices</button>
+        <span id="cvProviderStatus" class="hint small">Checking provider configuration…</span>
+        <div id="cvProviderModels" class="cv-model-list"></div>
+      </div>
+
+      <div class="card">
+        <h2>Google Drive backup</h2>
+        <p class="hint">Every generated video is automatically saved to your Google Drive, organized by date (e.g., <span class="mono">AI Story Shorts / 2026 / 11 / 21</span>).</p>
+        <div id="driveStatus" class="hint"></div>
+        <button id="driveConnectBtn" class="btn btn-primary">Connect Google Drive</button>
+        <button id="driveDisconnectBtn" class="btn btn-danger btn-ghost hidden">Disconnect</button>
+        <p id="driveMsg" class="hint"></p>
+      </div>
+
+      <div class="card">
+        <h2>Instagram & Facebook posting</h2>
+        <p class="hint">After YouTube upload, videos are automatically posted to connected Instagram Reels and Facebook Pages.</p>
+        <div class="field">
+          <label for="metaAppId">Meta App ID</label>
+          <input id="metaAppId" type="text" placeholder="Get from developers.facebook.com">
+        </div>
+        <div class="field">
+          <label for="metaAppSecret">Meta App Secret</label>
+          <input id="metaAppSecret" type="text" placeholder="App secret">
+        </div>
+        <button id="saveMetaSettings" class="btn btn-primary">Save Meta credentials</button>
+        <p id="metaSettingsMsg" class="hint"></p>
+        <p class="hint small">Set up: <a href="https://developers.facebook.com" target="blank">developers.facebook.com</a> → Create Business app → Add Instagram Graph API + Facebook Pages → Get App ID & Secret.</p>
+      </div>
+
+      <div class="card">
+        <h2>API keys</h2>
+        <p class="hint">Add several keys per provider — when one fails (invalid, out of quota), the next is used.</p>
+        <ul id="keyList" class="key-list"></ul>
+        <div class="field">
+          <select id="newKeyProvider"></select>
+        </div>
+        <div class="key-add">
+          <input id="newKeyLabel" type="text" placeholder="Label">
+          <input id="newKey" type="text" placeholder="Paste API key">
+          <button id="addKey" class="btn btn-primary">Test & add</button>
+        </div>
+        <p id="keyMsg" class="hint"></p>
+      </div>
+    </div>
+  </div>
+</div>
+
+<footer class="foot">
+  <p class="muted small">topic → script → voiceover → visuals → render → YouTube upload, per channel.</p>
+</footer>
+
+<script src="/static/app.js?v=67"></script>
+</body>
+</html>

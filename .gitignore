@@ -4,6 +4,7 @@ app/nvidia_api_key.json
 app/freemodel_api_key.json
 app/notifications.json
 app/notification_state.json
+app/character_video_colab.json
 app/token*.json
 app/client_secret*.json
 app/config.json
@@ -30,3 +31,15 @@ __pycache__/
 venv/
 .idea/
 .DS_Store
+
+# runtime state
+app/*_jobs.json
+app/*_logs.json
+app/*_profiles.json
+app/clip_*.json
+app/pending_uploads.json
+app/progress_*.json
+app/queue.json
+app/data/
+*.pre-*
+.github-main-stage/

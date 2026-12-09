@@ -1,0 +1,102 @@
+[
+  {
+    "time": 1795864860.723129,
+    "job_id": null,
+    "message": "Saved character-video profile: tt"
+  },
+  {
+    "time": 1795864861.4553173,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Generate now: queued story, character bible, scene plan, and video generation for tt."
+  },
+  {
+    "time": 1795864861.4701467,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Building the story and character bible from the saved history_disasters niche and instructions."
+  },
+  {
+    "time": 1795864927.325459,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Saved the story bible; automatically planning 60 detailed scenes."
+  },
+  {
+    "time": 1795865039.6265364,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Automatically saved scene plan 1-12 of 60 (20%)."
+  },
+  {
+    "time": 1795865199.759411,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Automatically saved scene plan 13-24 of 60 (40%)."
+  },
+  {
+    "time": 1795865275.7397988,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Character-video planning failed: scene 30 dialogue uses an unknown character"
+  },
+  {
+    "time": 1795865549.8380525,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Restarted job in its independent planning or generation queue."
+  },
+  {
+    "time": 1795865655.3385334,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Character-video planning failed: scene 25 dialogue uses an unknown character"
+  },
+  {
+    "time": 1795866836.4264362,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Restarted job in its independent planning or generation queue."
+  },
+  {
+    "time": 1795866952.1969144,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Automatically saved scene plan 25-36 of 60 (60%)."
+  },
+  {
+    "time": 1795867102.8311799,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Automatically saved scene plan 37-48 of 60 (80%)."
+  },
+  {
+    "time": 1795867171.594823,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Automatically saved scene plan 49-60 of 60 (100%)."
+  },
+  {
+    "time": 1795867171.6021624,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Story and scene plan are saved, but video generation is blocked: save a separate OpenRouter API key before starting video generation"
+  },
+  {
+    "time": 1795867180.7289753,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Restarted job in its independent planning or generation queue."
+  },
+  {
+    "time": 1795867180.7551455,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Character-video worker failed: save a separate OpenRouter API key before starting video generation"
+  },
+  {
+    "time": 1795868296.9838247,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Restarted job in its independent planning or generation queue."
+  },
+  {
+    "time": 1795868296.9992654,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Character-video worker failed: save a separate OpenRouter API key before starting video generation"
+  },
+  {
+    "time": 1795868298.22512,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Restarted job in its independent planning or generation queue."
+  },
+  {
+    "time": 1795868298.2387471,
+    "job_id": "a62dd797d3124b279a2b05575ec85b09",
+    "message": "Character-video worker failed: save a separate OpenRouter API key before starting video generation"
+  }
+]
